@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Manhwa OCR Studio — Webtoon Speech Bubble Extractor</title>
+<meta name="description" content="Browser-based OCR for manhwa and webtoons. Supports JPG, PNG, WEBP, PDF and DOCX, tall strips up to 20,000px, bubble-type recognition (speech / thought / shout / narration / SFX) with a pin tag on every text entry, and export to TXT, JSON and DOCX. 100% client-side.">
+<style>
+  :root{
+    --bg:#0b0e14;
+    --panel:#12161f;
+    --panel-2:#171c27;
+    --border:#242b3a;
+    --text:#e8ecf3;
+    --muted:#8b93a7;
+    --accent:#7c5cff;
+    --accent-2:#ff5c8a;
+    --radius:14px;
+    --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:radial-gradient(1200px 600px at 80% -10%, rgba(124,92,255,.14), transparent), var(--bg);
+    color:var(--text);
+    font-family:ui-sans-serif,system-ui,'Segoe UI',Roboto,'Noto Sans',sans-serif;
+    line-height:1.5;
+    min-height:100vh;
+  }
+  a{color:var(--accent-2)}
+
+  /* ---------- top bar ---------- */
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:18px 24px;border-bottom:1px solid var(--border);
+    background:rgba(11,14,20,.82);backdrop-filter:blur(8px);
+    position:sticky;top:0;z-index:10;
+  }
+  .brand{display:flex;align-items:center;gap:14px;min-width:0}
+  .logo{
+    width:44px;height:44px;border-radius:12px;flex:none;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    display:grid;place-items:center;font-weight:800;font-size:19px;color:#fff;
+  }
+  .brand h1{font-size:17px;margin:0;white-space:nowrap}
+  .brand p{margin:2px 0 0;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gh-link{
+    flex:none;text-decoration:none;font-size:13px;font-weight:600;
+    color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px 14px;
+    transition:.15s;
+  }
+  .gh-link:hover{border-color:var(--accent);color:#fff}
+
+  /* ---------- layout ---------- */
+  main{max-width:1040px;margin:0 auto;padding:24px;display:flex;flex-direction:column;gap:18px}
+  .card{
+    background:linear-gradient(180deg,var(--panel),var(--panel-2));
+    border:1px solid var(--border);border-radius:var(--radius);
+    padding:20px;box-shadow:var(--shadow);
+  }
+  .card h2{margin:0 0 14px;font-size:13.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+  .banner{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#ffb4b4;padding:10px 14px;border-radius:10px;font-size:13px}
+
+  /* ---------- buttons ---------- */
+  .btn{
+    cursor:pointer;border:1px solid var(--border);border-radius:10px;
+    background:var(--panel);color:var(--text);
+    padding:9px 16px;font-size:13.5px;font-weight:600;transition:.15s;
+  }
+  .btn:hover:not(:disabled){border-color:var(--accent)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn-primary{
+    background:linear-gradient(135deg,var(--accent),#5f8bff);border:none;color:#fff;
+  }
+  .btn-primary:hover:not(:disabled){filter:brightness(1.1)}
+  .btn-lg{padding:12px 22px;font-size:15px;width:100%}
+  .btn-danger{color:#ff9c9c;border-color:rgba(239,68,68,.4)}
+  .btn-danger:hover:not(:disabled){border-color:#ef4444;background:rgba(239,68,68,.1)}
+
+  /* ---------- dropzone + queue ---------- */
+  .dropzone{
+    border:2px dashed #37415a;border-radius:12px;padding:26px;text-align:center;
+    cursor:pointer;transition:.15s;outline:none;
+  }
+  .dropzone:hover,.dropzone:focus-visible,.dropzone.drag{border-color:var(--accent);background:rgba(124,92,255,.06)}
+  .dz-title{font-weight:600;margin:0 0 6px;font-size:15px}
+  .dz-sub{color:var(--muted);font-size:12.5px;margin:0 0 14px}
+  .queue{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .queue:empty{display:none}
+  .chip{
+    display:inline-flex;align-items:center;gap:8px;max-width:100%;
+    background:var(--bg);border:1px solid var(--border);border-radius:999px;
+    padding:5px 6px 5px 10px;font-size:12.5px;
+  }
+  .kbadge{font-size:9.5px;font-weight:800;letter-spacing:.6px;background:rgba(124,92,255,.2);color:#b9a7ff;border-radius:6px;padding:2px 6px}
+  .cname{font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cmeta{color:var(--muted);font-size:11.5px;white-space:nowrap}
+  .st{font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 6px}
+  .st.work{background:rgba(124,92,255,.2);color:#b9a7ff}
+  .st.done{background:rgba(16,185,129,.15);color:#4ade80}
+  .chipx{
+    cursor:pointer;border:none;background:transparent;color:var(--muted);
+    font-size:15px;line-height:1;padding:3px 7px;border-radius:999px;
+  }
+  .chipx:hover{color:#fff;background:rgba(239,68,68,.25)}
+
+  /* ---------- settings ---------- */
+  .settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px}
+  label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--muted)}
+  select,input[type=number],input[type=search]{
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;
+    color:var(--text);padding:9px 12px;font-size:14px;width:100%;
+  }
+  select:focus,input:focus{outline:none;border-color:var(--accent)}
+  .check{flex-direction:row;align-items:center;gap:9px;justify-content:flex-start;padding:10px 2px;font-size:13.5px;color:var(--text)}
+  .check input{width:16px;height:16px;accent-color:var(--accent)}
+  .check.sm{padding:0;font-size:12.5px}
+  .hint{color:var(--muted);font-size:12px;margin:10px 0 0}
+
+  /* ---------- progress ---------- */
+  .progress{height:10px;border-radius:999px;background:#1c2230;overflow:hidden}
+  .bar{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width .25s}
+  #status{font-size:13px;margin:10px 0 0;color:var(--text)}
+  .log{font-size:11.5px;color:var(--muted);max-height:130px;overflow:auto;margin:10px 0 0;padding-left:18px}
+  .log li{margin:2px 0}
+
+  /* ---------- results ---------- */
+  .stats{margin:0 0 12px;font-size:13px;color:var(--muted)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+  .toolbar input[type=search]{flex:1;min-width:180px;max-width:320px}
+  .filters{display:flex;flex-wrap:wrap;gap:6px}
+  .fchip{
+    cursor:pointer;border:1px solid var(--border);background:var(--bg);
+    border-radius:999px;padding:4px 11px;font-size:12px;color:var(--muted);
+    display:inline-flex;align-items:center;gap:6px;transition:.12s;
+  }
+  .fchip .dot{display:inline-block;width:8px;height:8px;border-radius:50%}
+  .fchip.active{background:var(--pc);color:#fff;border-color:var(--pc)}
+  .fchip:hover{color:#fff}
+  .results{display:flex;flex-direction:column;gap:8px;max-height:540px;overflow:auto;padding-right:4px}
+  .group-h{font-size:12.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;margin:10px 0 2px}
+  .entry{
+    display:flex;gap:10px;align-items:flex-start;
+    background:var(--bg);border:1px solid var(--border);border-left:3px solid var(--pc,#94a3b8);
+    border-radius:10px;padding:10px 12px;
+  }
+  .pin{
+    flex:none;cursor:pointer;border-radius:999px;border:1px solid var(--pc);
+    background:transparent;color:var(--pc);font-size:11px;font-weight:800;
+    letter-spacing:.4px;padding:3px 10px;margin-top:1px;transition:.12s;white-space:nowrap;
+  }
+  .pin:hover{background:var(--pc);color:#fff}
+  .etext{flex:1;font-size:14px;white-space:pre-wrap;word-break:break-word;min-width:0}
+  .emeta{flex:none;color:var(--muted);font-size:11px;padding-top:3px;white-space:nowrap}
+  .exportbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;align-items:center}
+  .spacer{flex:1}
+  .empty{color:var(--muted);text-align:center;padding:22px;margin:0}
+
+  footer{max-width:1040px;margin:0 auto;padding:8px 24px 42px;color:var(--muted);font-size:12px}
+
+  @media (max-width:640px){
+    .topbar{padding:14px 16px}
+    .brand p{display:none}
+    main{padding:14px}
+    .emeta{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">M</div>
+    <div>
+      <h1>Manhwa OCR Studio</h1>
+      <p>Speech-bubble text extraction for webtoons — runs 100% in your browser</p>
+    </div>
+  </div>
+  <a class="gh-link" href="https://github.com/Rexy47/OCR-Project" target="_blank" rel="noopener">GitHub repo</a>
+</header>
+
+<main>
+  <div id="banner"></div>
+
+  <section class="card">
+    <h2>1 · Add files</h2>
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Add files">
+      <input type="file" id="fileInput" multiple accept="image/*,.pdf,.docx" hidden>
+      <p class="dz-title">Drop manhwa pages, PDF or DOCX here — or click to browse</p>
+      <p class="dz-sub">JPG · PNG · WEBP · GIF · BMP · PDF · DOCX (embedded images are extracted automatically).
+      Tall webtoon strips up to 20,000 px and beyond are handled by smart slicing. You can also paste an image with Ctrl+V.</p>
+      <button class="btn btn-primary" id="browseBtn" type="button">Browse files</button>
+    </div>
+    <div id="queue" class="queue"></div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Settings</h2>
+    <div class="settings-grid">
+      <label>OCR language
+        <select id="lang">
+          <option value="kor+eng" selected>Korean + English (recommended)</option>
+          <option value="kor">Korean</option>
+          <option value="eng">English</option>
+          <option value="jpn">Japanese</option>
+          <option value="kor+chi_sim">Korean + Simplified Chinese</option>
+        </select>
+      </label>
+      <label>Slice height for tall strips (px)
+        <input id="sliceH" type="number" min="1000" max="8000" step="250" value="3000">
+      </label>
+      <label class="check"><input id="bubbleDetect" type="checkbox" checked> Detect bubbles &amp; pin types</label>
+      <label class="check"><input id="dedupe" type="checkbox" checked> Merge duplicates from slice overlaps</label>
+    </div>
+    <button class="btn btn-primary btn-lg" id="runBtn" type="button">Add files to start</button>
+    <p class="hint">First run downloads the OCR language pack (~2–20 MB) from a CDN. Large strips are read slice by slice — watch the progress bar. Nothing is uploaded anywhere: all processing happens on your device.</p>
+  </section>
+
+  <section class="card" id="progressCard" hidden>
+    <h2>3 · Progress</h2>
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <p id="status">Idle</p>
+    <ul id="log" class="log"></ul>
+  </section>
+
+  <section class="card" id="resultsCard" hidden>
+    <h2>4 · Results — pinned text</h2>
+    <p class="stats" id="stats">No results yet.</p>
+    <div class="toolbar">
+      <div class="filters" id="filters"></div>
+      <input id="search" type="search" placeholder="Search text..." aria-label="Search text">
+      <label class="check sm"><input type="checkbox" id="groupBy"> Group by pin</label>
+    </div>
+    <div id="results" class="results"></div>
+    <div class="exportbar">
+      <button class="btn" id="copyBtn" type="button">Copy all</button>
+      <button class="btn" id="txtBtn" type="button">Download .txt</button>
+      <button class="btn" id="jsonBtn" type="button">Download .json</button>
+      <button class="btn" id="docxBtn" type="button">Download .docx</button>
+      <span class="spacer"></span>
+      <button class="btn btn-danger" id="clearBtn" type="button">Clear results</button>
+    </div>
+    <p class="hint">Tip: every text entry carries a pin tag showing its bubble type — click a pin to re-tag it if the detection guessed wrong.
+    Pin colors: blue = speech, purple = thought, red = shout, amber = narration, green = SFX, gray = unpinned.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Manhwa OCR Studio · all processing is local — your files never leave your device ·
+  bubble types are detected by shape analysis (cloud edges + trailing dots = thought, ellipse = speech, jagged spikes = shout, straight box = narration) and every entry can be re-pinned manually.</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+'use strict';
+
+/* =====================================================================
+   Manhwa OCR Studio — single-file app (HTML + CSS + JS in one file)
+   - Inputs: JPG / PNG / WEBP / GIF / BMP / PDF / DOCX (embedded images)
+   - Tall strips (20,000 px+) are read in overlapping slices, duplicates merged
+   - Bubble recognition: speech / thought / shout / narration / SFX / unpinned
+   - Every text entry is PINNED with its bubble type; pins can be re-tagged
+   - Export: copy, .txt, .json, .docx
+   ===================================================================== */
+
+/* ---------- tiny helpers ---------- */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const xesc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const fmtBytes = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------- pin types ---------- */
+const TYPES = {
+  speaking:  { label: 'SPEECH',    color: '#3b82f6' },
+  thinking:  { label: 'THOUGHT',   color: '#a855f7' },
+  shout:     { label: 'SHOUT',     color: '#ef4444' },
+  narration: { label: 'NARRATION', color: '#f59e0b' },
+  sfx:       { label: 'SFX',       color: '#10b981' },
+  unknown:   { label: 'UNPINNED',  color: '#94a3b8' }
+};
+const CYCLE = ['speaking', 'thinking', 'shout', 'narration', 'sfx', 'unknown'];
+
+/* ---------- state ---------- */
+const state = {
+  items: [],                                            // queued files
+  entries: [],                                          // OCR results with pins
+  running: false,
+  filters: new Set(Object.keys(TYPES)),
+  search: '',
+  group: false,
+  nextId: 1
+};
+let worker = null;
+let progressLabel = '';
+
+/* ---------- DOM ---------- */
+const els = {};
+['banner', 'dropzone', 'fileInput', 'browseBtn', 'queue', 'lang', 'sliceH', 'bubbleDetect', 'dedupe',
+ 'runBtn', 'progressCard', 'bar', 'status', 'log', 'resultsCard', 'stats', 'filters', 'search',
+ 'groupBy', 'results', 'copyBtn', 'txtBtn', 'jsonBtn', 'docxBtn', 'clearBtn'].forEach((id) => { els[id] = $(id); });
+
+/* ---------- ui helpers ---------- */
+function logLine(msg) {
+  const li = document.createElement('li');
+  li.textContent = msg;
+  els.log.appendChild(li);
+  while (els.log.children.length > 40) els.log.removeChild(els.log.firstChild);
+  els.log.scrollTop = els.log.scrollHeight;
+}
+function setProgress(frac, label) {
+  if (typeof label === 'string') progressLabel = label;
+  els.bar.style.width = (clamp(frac, 0, 1) * 100).toFixed(1) + '%';
+  els.status.textContent = progressLabel || 'Idle';
+}
+function bannerError(msg) {
+  const d = document.createElement('div');
+  d.className = 'banner';
+  d.textContent = msg;
+  els.banner.appendChild(d);
+}
+function flash(btn, msg) {
+  const old = btn.textContent;
+  btn.textContent = msg;
+  setTimeout(() => { btn.textContent = old; }, 1200);
+}
+function updateRunButton() {
+  els.runBtn.disabled = state.running || !state.items.length;
+  els.runBtn.textContent = state.running ? 'Running…' : (state.items.length ? 'Run OCR' : 'Add files to start');
+}
+
+/* ---------- file intake ---------- */
+function pushItem(item) {
+  item.id = state.nextId++;
+  item.status = 'queued';
+  state.items.push(item);
+}
+function loadImageEl(url) {
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error('Could not decode image'));
+    im.src = url;
+  });
+}
+
+async function addFiles(fileList) {
+  for (const f of Array.from(fileList || [])) {
+    const name = f.name || 'pasted image';
+    try {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(name)) {
+        if (!window.pdfjsLib) { logLine('PDF skipped (pdf.js not loaded): ' + name); continue; }
+        const buf = await f.arrayBuffer();
+        const doc = await pdfjsLib.getDocument({
+          data: buf,
+          cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+          cMapPacked: true
+        }).promise;
+        pushItem({ name, kind: 'pdf', pdf: doc, pages: doc.numPages });
+        logLine('Added PDF: ' + name + ' (' + doc.numPages + ' pages)');
+      } else if (/\.docx$/i.test(name) || f.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        if (!window.JSZip) { logLine('DOCX skipped (JSZip not loaded): ' + name); continue; }
+        const buf = await f.arrayBuffer();
+        const zip = await JSZip.loadAsync(buf);
+        const media = Object.keys(zip.files)
+          .filter((p) => /^word\/media\/.+\.(png|jpe?g|gif|bmp|webp|tiff?)$/i.test(p))
+          .sort();
+        if (!media.length) { logLine('No embedded images in ' + name + ' (legacy .doc is not supported — save it as .docx)'); continue; }
+        const blobs = [];
+        for (let i = 0; i < media.length; i++) {
+          const ext = (media[i].split('.').pop() || '').toLowerCase();
+          const mime = ext === 'jpg' ? 'jpeg' : ext;
+          const b64 = await zip.files[media[i]].async('base64');
+          blobs.push({ name: name + ' — image ' + (i + 1), url: 'data:image/' + mime + ';base64,' + b64 });
+        }
+        pushItem({ name, kind: 'docx', blobs });
+        logLine('Added DOCX: ' + name + ' (' + blobs.length + ' embedded images)');
+      } else if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(name)) {
+        const url = URL.createObjectURL(f);
+        try {
+          const img = await loadImageEl(url);
+          pushItem({ name, kind: 'image', file: f, img, url, w: img.naturalWidth, h: img.naturalHeight });
+          logLine('Added image: ' + name + ' (' + img.naturalWidth + '×' + img.naturalHeight + ' px)');
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          logLine('Could not decode image: ' + name);
+        }
+      } else {
+        logLine('Unsupported file skipped: ' + name);
+      }
+    } catch (e) {
+      logLine('Failed to read ' + name + ': ' + e.message);
+    }
+  }
+  renderQueue();
+  updateRunButton();
+}
+
+/* ---------- queue ---------- */
+function renderQueue() {
+  const kindBadge = { image: 'IMG', pdf: 'PDF', docx: 'DOCX' };
+  els.queue.innerHTML = state.items.map((it) => {
+    let meta = '';
+    if (it.kind === 'image') meta = it.w + '×' + it.h + ' px · ' + fmtBytes(it.file.size);
+    else if (it.kind === 'pdf') meta = it.pages + ' page' + (it.pages > 1 ? 's' : '');
+    else if (it.kind === 'docx') meta = it.blobs.length + ' embedded image' + (it.blobs.length > 1 ? 's' : '');
+    const st = it.status === 'done' ? '<span class="st done">done</span>'
+      : it.status === 'working' ? '<span class="st work">working</span>' : '';
+    return '<span class="chip"><span class="kbadge">' + kindBadge[it.kind] + '</span>' +
+      '<span class="cname" title="' + esc(it.name) + '">' + esc(it.name) + '</span>' +
+      '<span class="cmeta">' + meta + '</span>' + st +
+      '<button class="chipx" data-remove="' + it.id + '" aria-label="Remove">×</button></span>';
+  }).join('');
+}
+
+/* ---------- settings persistence ---------- */
+const SETTINGS_KEY = 'manhwa-ocr-settings-v1';
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      lang: els.lang.value,
+      sliceH: els.sliceH.value,
+      bubbleDetect: els.bubbleDetect.checked,
+      dedupe: els.dedupe.checked
+    }));
+  } catch (_) {}
+}
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (s.lang) els.lang.value = s.lang;
+    if (s.sliceH) els.sliceH.value = s.sliceH;
+    if (typeof s.bubbleDetect === 'boolean') els.bubbleDetect.checked = s.bubbleDetect;
+    if (typeof s.dedupe === 'boolean') els.dedupe.checked = s.dedupe;
+  } catch (_) {}
+}
+/* =====================================================================
+   SOURCES & SLICING — handles 20,000 px tall webtoon strips safely
+   ===================================================================== */
+function sourceCount(item) {
+  return item.kind === 'image' ? 1 : item.kind === 'pdf' ? item.pages : item.blobs.length;
+}
+
+async function* iterSources(item) {
+  if (item.kind === 'image') {
+    yield { name: item.name, src: item.img };
+  } else if (item.kind === 'pdf') {
+    for (let p = 1; p <= item.pdf.numPages; p++) {
+      const page = await item.pdf.getPage(p);
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(2, 1700 / base.width, Math.sqrt(36e6 / Math.max(1, base.width * base.height)));
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      yield { name: item.name + ' · page ' + p, src: c };
+      if (page.cleanup) page.cleanup();
+    }
+  } else if (item.kind === 'docx') {
+    for (let i = 0; i < item.blobs.length; i++) {
+      try { yield { name: item.blobs[i].name, src: await loadImageEl(item.blobs[i].url) }; }
+      catch (e) { logLine('Skipping embedded image ' + (i + 1) + ': ' + e.message); }
+    }
+  }
+}
+
+function slicePlan(h, sliceH) {
+  const overlap = Math.min(300, Math.round(sliceH * 0.08));
+  const slices = [];
+  for (let y = 0; y < h; y += sliceH) {
+    slices.push({ y0: y, y1: Math.min(h, y + sliceH + overlap) });
+    if (y + sliceH >= h) break;
+  }
+  return slices;
+}
+
+function makeSliceCanvas(src, sw, sh, slice, capW) {
+  const w = Math.min(sw, capW);
+  const scale = w / sw;
+  const hh = Math.max(1, Math.round((slice.y1 - slice.y0) * scale));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = hh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, slice.y0, sw, slice.y1 - slice.y0, 0, 0, w, hh);
+  return { canvas: c, scale };
+}
+
+/* =====================================================================
+   BUBBLE RECOGNITION — shape analysis on a downscaled copy of the slice
+   Blob = enclosed white region with a dark outline. Classification:
+   - NARRATION: straight-edged box (very high bbox fill, low irregularity)
+   - THOUGHT:   scalloped cloud outline + small round "trailing dot" blobs
+   - SHOUT:     jagged spiky outline (very high perimeter-to-area ratio)
+   - SPEECH:    smooth ellipse-ish outline
+   ===================================================================== */
+function popcount4(t) { return (t & 1 ? 1 : 0) + (t & 2 ? 1 : 0) + (t & 4 ? 1 : 0) + (t & 8 ? 1 : 0); }
+
+function detectBubbles(canvas) {
+  const out = [];
+  try {
+    const W = canvas.width, H = canvas.height;
+    const s = Math.min(1, 1000 / W);
+    const aw = Math.max(64, Math.round(W * s));
+    const ah = Math.max(64, Math.round(H * s));
+    const ac = document.createElement('canvas');
+    ac.width = aw; ac.height = ah;
+    const actx = ac.getContext('2d', { willReadFrequently: true });
+    actx.drawImage(canvas, 0, 0, aw, ah);
+    const px = actx.getImageData(0, 0, aw, ah).data;
+    const n = aw * ah;
+
+    /* grayscale + white-mask (bubble interiors are light and low-saturation) */
+    const gray = new Uint8Array(n);
+    const mask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      gray[i] = (r + g + b) / 3 | 0;
+      if (mx > 185 && mn > 168 && (mx - mn) < 36) mask[i] = 1;
+    }
+
+    /* connected components (4-neighbour BFS) for white blobs and for holes */
+    const comp = new Int32Array(n).fill(-1);
+    const comps = [];
+    const stack = new Int32Array(n);
+    function labelPass(target) {
+      for (let i = 0; i < n; i++) {
+        if (mask[i] !== target || comp[i] !== -1) continue;
+        const id = comps.length;
+        const c = { minX: aw, minY: ah, maxX: 0, maxY: 0, area: 0, perim: 0, touch: 0 };
+        let sp = 0;
+        stack[sp++] = i;
+        comp[i] = id;
+        while (sp > 0) {
+          const p = stack[--sp];
+          const x = p % aw, y = (p / aw) | 0;
+          c.area++;
+          if (x < c.minX) c.minX = x;
+          if (x > c.maxX) c.maxX = x;
+          if (y < c.minY) c.minY = y;
+          if (y > c.maxY) c.maxY = y;
+          if (x === 0) { c.touch |= 1; }
+          else if (mask[p - 1] !== target) { c.perim++; }
+          else if (comp[p - 1] === -1) { comp[p - 1] = id; stack[sp++] = p - 1; }
+          if (x === aw - 1) { c.touch |= 2; }
+          else if (mask[p + 1] !== target) { c.perim++; }
+          else if (comp[p + 1] === -1) { comp[p + 1] = id; stack[sp++] = p + 1; }
+          if (y === 0) { c.touch |= 4; }
+          else if (mask[p - aw] !== target) { c.perim++; }
+          else if (comp[p - aw] === -1) { comp[p - aw] = id; stack[sp++] = p - aw; }
+          if (y === ah - 1) { c.touch |= 8; }
+          else if (mask[p + aw] !== target) { c.perim++; }
+          else if (comp[p + aw] === -1) { comp[p + aw] = id; stack[sp++] = p + aw; }
+        }
+        comps.push(c);
+      }
+    }
+    labelPass(1);
+    const blobs = comps.slice();          // white blobs
+    labelPass(0);
+    const holes = comps.slice(blobs.length).filter((c) => c.touch === 0); // enclosed background = interior text holes
+
+    const minArea = Math.max(1200, n * 0.003);
+    const cands = [];
+    for (let i = 0; i < blobs.length; i++) {
+      const c = blobs[i];
+      if (c.area < minArea || c.area > n * 0.55) continue;
+      if (popcount4(c.touch) >= 3) continue;   // page background, not a bubble
+      cands.push({ c, id: i });
+    }
+    cands.sort((a, b) => b.c.area - a.c.area);
+    cands.length = Math.min(cands.length, 14);
+
+    for (const cand of cands) {
+      const c = cand.c;
+      const bw = c.maxX - c.minX + 1;
+      const bh = c.maxY - c.minY + 1;
+      if (bw < 28 || bh < 16) continue;
+
+      /* fill holes (text inside the bubble) so metrics describe the outline */
+      let holeArea = 0, holePerim = 0;
+      for (const h of holes) {
+        if (h.minX > c.minX && h.maxX < c.maxX && h.minY > c.minY && h.maxY < c.maxY) {
+          holeArea += h.area;
+          holePerim += h.perim;
+        }
+      }
+      const fArea = c.area + holeArea;
+      const outerPerim = Math.max(1, c.perim - holePerim);
+      const fill = fArea / (bw * bh);                                   // 1 = full rectangle
+      const iq = (outerPerim * outerPerim) / (4 * Math.PI * fArea);     // 1 = circle, higher = jagged/scalloped
+
+      /* dark-ink outline check: the blob boundary must sit against dark pixels */
+      let outer = 0, dark = 0;
+      const yA = Math.max(0, c.minY - 1), yB = Math.min(ah - 1, c.maxY + 1);
+      const xA = Math.max(0, c.minX - 1), xB = Math.min(aw - 1, c.maxX + 1);
+      for (let y = yA; y <= yB; y++) {
+        for (let x = xA; x <= xB; x++) {
+          const p = y * aw + x;
+          if (comp[p] !== cand.id) continue;
+          if (x > 0 && mask[p - 1] === 0 && popcount4(comps[comp[p - 1]].touch) > 0) { outer++; if (gray[p - 1] < 150) dark++; }
+          if (x < aw - 1 && mask[p + 1] === 0 && popcount4(comps[comp[p + 1]].touch) > 0) { outer++; if (gray[p + 1] < 150) dark++; }
+          if (y > 0 && mask[p - aw] === 0 && popcount4(comps[comp[p - aw]].touch) > 0) { outer++; if (gray[p - aw] < 150) dark++; }
+          if (y < ah - 1 && mask[p + aw] === 0 && popcount4(comps[comp[p + aw]].touch) > 0) { outer++; if (gray[p + aw] < 150) dark++; }
+        }
+      }
+      if (outer <= 0 || dark / outer < 0.3) continue;  // no ink outline -> not a bubble
+
+      /* trailing dots: small round blobs just above/below the bubble = thought cloud */
+      let dots = 0;
+      for (const d of blobs) {
+        if (d === c || d.area < 15 || d.area > Math.max(500, c.area * 0.08)) continue;
+        const dw = d.maxX - d.minX + 1, dh = d.maxY - d.minY + 1;
+        if (dw < 4 || dh < 4) continue;
+        const asp = dw / dh;
+        if (asp < 0.45 || asp > 2.4) continue;
+        if (d.area / (dw * dh) < 0.55) continue;
+        const cx = (d.minX + d.maxX) / 2, cy = (d.minY + d.maxY) / 2;
+        if (cx >= c.minX && cx <= c.maxX && cy >= c.minY && cy <= c.maxY) continue;
+        const inX = cx >= c.minX - 0.7 * bw && cx <= c.maxX + 0.7 * bw;
+        const nearY = cy >= c.minY - 2.2 * bh && cy <= c.maxY + 2.2 * bh;
+        if (inX && nearY) dots++;
+      }
+
+      let type;
+      if (fill >= 0.84 && iq < 1.8) type = 'narration';
+      else if (dots >= 1 && iq >= 1.35 && iq < 3.4) type = 'thinking';
+      else if (iq >= 2.6) type = 'shout';
+      else if (fill >= 0.7 && iq < 1.5) type = 'speaking';
+      else type = iq >= 2.2 ? 'shout' : 'speaking';
+
+      const inv = 1 / s;
+      out.push({ x: c.minX * inv, y: c.minY * inv, w: bw * inv, h: bh * inv, type });
+    }
+  } catch (e) {
+    logLine('Bubble detection warning: ' + e.message);
+  }
+  return out;
+}
+
+function bubbleFor(bubbles, bbox) {
+  if (!bbox || !bubbles || !bubbles.length) return null;
+  const cx = (bbox.x0 + bbox.x1) / 2;
+  const cy = (bbox.y0 + bbox.y1) / 2;
+  let best = null, bestA = Infinity;
+  for (const b of bubbles) {
+    if (cx >= b.x - 8 && cx <= b.x + b.w + 8 && cy >= b.y - 8 && cy <= b.y + b.h + 8) {
+      const A = b.w * b.h;
+      if (A < bestA) { bestA = A; best = b; }
+    }
+  }
+  return best;
+}
+
+/* free-floating text (outside any detected bubble): guess SFX if stylised */
+function guessType(line) {
+  const t = line.text || '';
+  const compact = t.replace(/\s+/g, '');
+  if (!compact) return 'unknown';
+  const latinAll = (t.match(/[A-Za-z]/g) || []).length;
+  const upper = (t.match(/[A-Z]/g) || []).length;
+  if (compact.length <= 20 && latinAll >= 2 && upper >= latinAll * 0.6 && (line.conf || 0) >= 55) return 'sfx';
+  return 'unknown';
+}
+
+function cleanText(t) {
+  return String(t).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+([,.!?;:~…])/g, '$1');
+}
+function isGarbage(t) {
+  const s = t.replace(/\s+/g, '');
+  if (s.length < 2) return true;
+  const good = (s.match(/[\uac00-\ud7a3\u3130-\u318fA-Za-z0-9]/g) || []).length;
+  return good / s.length < 0.35;
+}
+/* =====================================================================
+   OCR PIPELINE
+   ===================================================================== */
+function extractLines(data) {
+  const lines = [];
+  if (Array.isArray(data.blocks)) {
+    for (const blk of data.blocks) {
+      const paras = Array.isArray(blk.paragraphs) ? blk.paragraphs : [];
+      for (const par of paras) {
+        const ls = Array.isArray(par.lines) ? par.lines : [];
+        for (const ln of ls) {
+          const words = Array.isArray(ln.words) ? ln.words : [];
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, confSum = 0, cn = 0;
+          for (const w of words) {
+            if (w.bbox) {
+              x0 = Math.min(x0, w.bbox.x0); y0 = Math.min(y0, w.bbox.y0);
+              x1 = Math.max(x1, w.bbox.x1); y1 = Math.max(y1, w.bbox.y1);
+            }
+            if (typeof w.confidence === 'number') { confSum += w.confidence; cn++; }
+          }
+          const text = String(ln.text || words.map((w) => w.text || '').join(' ')).replace(/\s+/g, ' ').trim();
+          if (!text) continue;
+          const bbox = cn && x1 > x0 ? { x0, y0, x1, y1 }
+            : (ln.bbox ? { x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1 } : null);
+          lines.push({
+            text,
+            conf: cn ? confSum / cn : (typeof ln.confidence === 'number' ? ln.confidence : 60),
+            bbox
+          });
+        }
+      }
+    }
+  }
+  if (!lines.length && typeof data.text === 'string' && data.text.trim()) {
+    for (const t of data.text.split(/\n+/)) {
+      const s = t.trim();
+      if (s) lines.push({ text: s, conf: typeof data.confidence === 'number' ? data.confidence : 60, bbox: null });
+    }
+  }
+  return lines;
+}
+
+async function ocrSlice(canvas, bubbles) {
+  const out = [];
+  let res;
+  try {
+    res = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  } catch (e) {
+    logLine('OCR error on a slice: ' + e.message);
+    return out;
+  }
+  const data = res && res.data ? res.data : {};
+  for (const L of extractLines(data)) {
+    const text = cleanText(L.text);
+    if (!text || isGarbage(text)) continue;
+    const hit = bubbleFor(bubbles, L.bbox);
+    out.push({ text, conf: L.conf, bbox: L.bbox, type: hit ? hit.type : guessType(L) });
+  }
+  return out;
+}
+
+function dedupeEntries(list, sliceH) {
+  const norm = (t) => t.toLowerCase().replace(/\s+/g, '');
+  const lastY = new Map();
+  const out = [];
+  for (const e of list.slice().sort((a, b) => a.y - b.y)) {
+    const k = norm(e.text);
+    const py = lastY.get(k);
+    if (py !== undefined && Math.abs(e.y - py) < sliceH * 0.75) continue;
+    lastY.set(k, e.y);
+    out.push(e);
+  }
+  return out;
+}
+
+async function processItem(item, idx, totalItems) {
+  const sliceH = clamp(parseInt(els.sliceH.value, 10) || 3000, 1000, 8000);
+  const detect = els.bubbleDetect.checked;
+  const doDedupe = els.dedupe.checked;
+  /* drop entries left over from a previous run of the same file */
+  state.entries = state.entries.filter((e) =>
+    !(e.file === item.name || e.file.startsWith(item.name + ' ·') || e.file.startsWith(item.name + ' —')));
+
+  const total = Math.max(1, sourceCount(item));
+  let done = 0;
+  for await (const src of iterSources(item)) {
+    try {
+      const s0 = src.src;
+      const sw = s0.naturalWidth || s0.width;
+      const sh = s0.naturalHeight || s0.height;
+      if (!sw || !sh) throw new Error('empty source');
+      const slices = slicePlan(sh, sliceH);
+      const found = [];
+      for (let i = 0; i < slices.length; i++) {
+        setProgress((idx + (done + i / slices.length) / total) / totalItems,
+          src.name + ' — slice ' + (i + 1) + '/' + slices.length);
+        const { canvas, scale } = makeSliceCanvas(s0, sw, sh, slices[i], 1800);
+        const bubbles = detect ? detectBubbles(canvas) : [];
+        const lines = await ocrSlice(canvas, bubbles);
+        for (const L of lines) {
+          const yGlobal = slices[i].y0 + (L.bbox ? L.bbox.y0 / scale : 0);
+          found.push({ text: L.text, conf: L.conf, y: yGlobal, type: L.type });
+        }
+        await sleep(0); // keep the UI responsive
+      }
+      const kept = doDedupe ? dedupeEntries(found, sliceH) : found;
+      kept.sort((a, b) => a.y - b.y);
+      for (const e of kept) {
+        state.entries.push({ id: state.nextId++, file: src.name, text: e.text, type: e.type, conf: e.conf, y: e.y });
+      }
+      logLine(src.name + ' — ' + kept.length + ' entries');
+    } catch (e) {
+      logLine('Failed on ' + src.name + ': ' + e.message);
+    }
+    done++;
+    renderResults();
+  }
+}
+
+async function runAll() {
+  if (state.running || !state.items.length) return;
+  if (!window.Tesseract) { bannerError('OCR engine (Tesseract.js) did not load — check your internet connection and refresh.'); return; }
+  state.running = true;
+  updateRunButton();
+  els.progressCard.hidden = false;
+  els.log.innerHTML = '';
+  setProgress(0, 'Starting…');
+  const totalItems = state.items.length;
+  try {
+    const lang = els.lang.value;
+    setProgress(0, 'Loading OCR engine (' + lang + ') — first run downloads the language data…');
+    if (worker) { try { await worker.terminate(); } catch (_) {} worker = null; }
+    worker = await Tesseract.createWorker(lang, 1, {
+      logger: (m) => {
+        if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
+          els.status.textContent = progressLabel + ' — OCR ' + Math.round(m.progress * 100) + '%';
+        }
+      }
+    });
+  } catch (e) {
+    logLine('OCR engine failed to start: ' + e.message);
+    state.running = false;
+    updateRunButton();
+    return;
+  }
+  try {
+    let idx = 0;
+    for (const item of state.items) {
+      item.status = 'working';
+      renderQueue();
+      await processItem(item, idx, totalItems);
+      item.status = 'done';
+      idx++;
+      renderQueue();
+    }
+  } catch (e) {
+    logLine('Unexpected error: ' + e.message);
+  }
+  setProgress(1, 'Done — ' + state.entries.length + ' pinned text entries.');
+  logLine('Finished.');
+  state.running = false;
+  updateRunButton();
+  if (worker) { try { await worker.terminate(); } catch (_) {} worker = null; }
+  renderResults();
+}
+
+/* =====================================================================
+   RESULTS — pinned text entries
+   ===================================================================== */
+function renderFilters() {
+  const counts = {};
+  for (const e of state.entries) counts[e.type] = (counts[e.type] || 0) + 1;
+  els.filters.innerHTML = CYCLE.map((t) => {
+    const on = state.filters.has(t);
+    return '<button class="fchip' + (on ? ' active' : '') + '" data-type="' + t + '" style="--pc:' + TYPES[t].color + '">' +
+      '<span class="dot" style="background:' + TYPES[t].color + '"></span>' + TYPES[t].label + ' (' + (counts[t] || 0) + ')' +
+      '</button>';
+  }).join('');
+}
+
+function entryHtml(e) {
+  const t = TYPES[e.type] || TYPES.unknown;
+  return '<div class="entry" style="--pc:' + t.color + '">' +
+    '<button class="pin" data-pin="' + e.id + '" title="Click to re-pin to another bubble type">' + t.label + '</button>' +
+    '<div class="etext">' + esc(e.text) + '</div>' +
+    '<div class="emeta">' + (typeof e.conf === 'number' ? Math.round(e.conf) + '%' : '—') + ' · y≈' + Math.round(e.y) + '</div>' +
+    '</div>';
+}
+
+function renderResults() {
+  renderFilters();
+  const total = state.entries.length;
+  const files = new Set(state.entries.map((e) => e.file)).size;
+  els.stats.textContent = total
+    ? total + ' text ' + (total === 1 ? 'entry' : 'entries') + ' across ' + files + ' file' + (files === 1 ? '' : 's')
+    : 'No results yet.';
+  els.resultsCard.hidden = total === 0;
+  const disabled = total === 0;
+  ['copyBtn', 'txtBtn', 'jsonBtn', 'docxBtn', 'clearBtn'].forEach((id) => { els[id].disabled = disabled; });
+
+  if (!total) { els.results.innerHTML = '<p class="empty">Add files above and press Run OCR.</p>'; return; }
+  const q = state.search;
+  const list = state.entries.filter((e) =>
+    state.filters.has(e.type) && (!q || e.text.toLowerCase().includes(q)))
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.y - b.y));
+  if (!list.length) { els.results.innerHTML = '<p class="empty">Nothing matches the current pin filters / search.</p>'; return; }
+  if (els.groupBy.checked) {
+    const byType = {};
+    for (const e of list) (byType[e.type] = byType[e.type] || []).push(e);
+    els.results.innerHTML = CYCLE.filter((t) => byType[t]).map((t) =>
+      '<div class="group-h" style="color:' + TYPES[t].color + '">' + TYPES[t].label + ' — ' + byType[t].length + '</div>' +
+      byType[t].map(entryHtml).join('')
+    ).join('');
+  } else {
+    els.results.innerHTML = list.map(entryHtml).join('');
+  }
+}
+
+/* =====================================================================
+   EXPORTS — copy / txt / json / docx (real Word file built with JSZip)
+   ===================================================================== */
+function sortedEntries() {
+  return state.entries.slice().sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.y - b.y));
+}
+function plainText() {
+  const out = [];
+  let last = null;
+  for (const e of sortedEntries()) {
+    if (e.file !== last) {
+      if (last !== null) out.push('');
+      out.push('=== ' + e.file + ' ===');
+      last = e.file;
+    }
+    out.push('[' + TYPES[e.type].label + '] ' + e.text);
+  }
+  return out.join('\n');
+}
+function stampName(ext) {
+  return 'manhwa-ocr-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.' + ext;
+}
+function download(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+async function copyAll() {
+  const txt = plainText();
+  try {
+    await navigator.clipboard.writeText(txt);
+    flash(els.copyBtn, 'Copied!');
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); flash(els.copyBtn, 'Copied!'); }
+    catch (e) { flash(els.copyBtn, 'Copy failed'); }
+    ta.remove();
+  }
+}
+async function exportDocx() {
+  if (!window.JSZip) throw new Error('JSZip not loaded');
+  const para = (inner) => '<w:p>' + inner + '</w:p>';
+  const run = (text, opt) => {
+    opt = opt || {};
+    const props = (opt.bold ? '<w:b/>' : '') +
+      '<w:color w:val="' + (opt.color || '111111') + '"/>' +
+      '<w:sz w:val="' + (opt.size || 22) + '"/>';
+    return '<w:r><w:rPr>' + props + '</w:rPr><w:t xml:space="preserve">' + xesc(text) + '</w:t></w:r>';
+  };
+  const body = [];
+  body.push(para(run('Manhwa OCR Studio — extracted text', { bold: true, size: 32, color: '5B2ED0' })));
+  body.push(para(run('Generated ' + new Date().toLocaleString(), { size: 18, color: '888888' })));
+  let last = null;
+  for (const e of sortedEntries()) {
+    if (e.file !== last) {
+      body.push(para(''));
+      body.push(para(run(e.file, { bold: true, size: 26, color: '333333' })));
+      last = e.file;
+    }
+    body.push(para(run('[' + TYPES[e.type].label + '] ', { bold: true, color: TYPES[e.type].color.slice(1).toUpperCase() }) + run(e.text)));
+  }
+  const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    body.join('') + '<w:sectPr/></w:body></w:document>';
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', contentTypes);
+  zip.file('_rels/.rels', rels);
+  zip.file('word/document.xml', documentXml);
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  });
+  download(stampName('docx'), blob);
+}
+
+/* =====================================================================
+   INIT
+   ===================================================================== */
+function init() {
+  if (!window.Tesseract) bannerError('OCR engine (Tesseract.js) did not load — check your internet connection and refresh.');
+  if (!window.pdfjsLib) bannerError('PDF support (pdf.js) did not load — PDF files will be skipped.');
+  if (!window.JSZip) bannerError('DOCX support (JSZip) did not load — DOCX files will be skipped.');
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+  loadSettings();
+  ['lang', 'sliceH', 'bubbleDetect', 'dedupe'].forEach((id) => els[id].addEventListener('change', saveSettings));
+
+  /* upload */
+  els.browseBtn.addEventListener('click', (e) => { e.stopPropagation(); els.fileInput.click(); });
+  els.dropzone.addEventListener('click', () => els.fileInput.click());
+  els.fileInput.addEventListener('change', () => { addFiles(els.fileInput.files); els.fileInput.value = ''; });
+  els.dropzone.addEventListener('dragover', (e) => { e.preventDefault(); els.dropzone.classList.add('drag'); });
+  els.dropzone.addEventListener('dragleave', () => els.dropzone.classList.remove('drag'));
+  els.dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    els.dropzone.classList.remove('drag');
+    if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+  });
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+  window.addEventListener('paste', (e) => {
+    const f = e.clipboardData && e.clipboardData.files;
+    if (f && f.length) addFiles(f);
+  });
+
+  /* queue */
+  els.queue.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    const id = parseInt(b.dataset.remove, 10);
+    const ix = state.items.findIndex((x) => x.id === id);
+    if (ix >= 0) {
+      const it = state.items[ix];
+      if (it.url) URL.revokeObjectURL(it.url);
+      if (it.pdf && it.pdf.destroy) { try { it.pdf.destroy(); } catch (_) {} }
+      state.items.splice(ix, 1);
+    }
+    renderQueue();
+    updateRunButton();
+  });
+
+  /* run + results */
+  els.runBtn.addEventListener('click', runAll);
+  els.clearBtn.addEventListener('click', () => { state.entries = []; renderResults(); });
+  els.results.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-pin]');
+    if (!btn) return;
+    const id = parseInt(btn.dataset.pin, 10);
+    const e = state.entries.find((x) => x.id === id);
+    if (!e) return;
+    e.type = CYCLE[(CYCLE.indexOf(e.type) + 1) % CYCLE.length];
+    renderResults();
+  });
+  els.filters.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-type]');
+    if (!b) return;
+    const t = b.dataset.type;
+    if (state.filters.has(t)) state.filters.delete(t);
+    else state.filters.add(t);
+    if (!state.filters.size) Object.keys(TYPES).forEach((k) => state.filters.add(k));
+    renderResults();
+  });
+  els.search.addEventListener('input', () => { state.search = els.search.value.trim().toLowerCase(); renderResults(); });
+  els.groupBy.addEventListener('change', renderResults);
+
+  /* exports */
+  els.copyBtn.addEventListener('click', copyAll);
+  els.txtBtn.addEventListener('click', () =>
+    download(stampName('txt'), new Blob([plainText()], { type: 'text/plain;charset=utf-8' })));
+  els.jsonBtn.addEventListener('click', () => {
+    const payload = {
+      app: 'Manhwa OCR Studio',
+      generated: new Date().toISOString(),
+      entries: sortedEntries().map((e) => ({
+        file: e.file,
+        type: e.type,
+        label: TYPES[e.type].label,
+        text: e.text,
+        confidence: typeof e.conf === 'number' ? Math.round(e.conf) : null,
+        positionY: Math.round(e.y)
+      }))
+    };
+    download(stampName('json'), new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+  });
+  els.docxBtn.addEventListener('click', () => exportDocx().catch((e) => logLine('DOCX export failed: ' + e.message)));
+
+  renderQueue();
+  renderResults();
+  updateRunButton();
+}
+init();
+</script>
+</body>
+</html>
