@@ -288,7 +288,7 @@
       var leftMin = v, rightMin = v;
       for (j = 1; j <= 6; j++) {
         leftMin = Math.min(leftMin, filled[(i - j + NB) % NB]);
-        rightMin = Math.min(rightMin, filled[(i + j + NB) % NB]);
+        rightMin = Math.min(rightMin, filled[(i + j) % NB]);
       }
       if (v - leftMin >= minProm && v - rightMin >= minProm) peaks++;
     }

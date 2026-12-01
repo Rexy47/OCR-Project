@@ -1,9 +1,14 @@
 /* ============================================================
- * exporters.js — TAG:TEXT script output & download helpers
+ * exporters.js — SYMBOL:TEXT script output & download helpers
  * ------------------------------------------------------------
- * Script format (one line per block):
- *   ::scream text      "" :normal bubble text
- *   OT:outer text      ST:side text
+ * Script format (matches the official OCR format sheet):
+ *   Page N
+ *   “”:dialogue   ():thought    ::scream     []:narration
+ *   //:connector  {}:system     OT:outer     ST:side
+ *   TL/N:reader note
+ * one line per block, blank line between pages. Symbols come from
+ * the app's editable tag table (state.tags) or a block's custom
+ * marker (entry.sym) — nothing is hardcoded here.
  * DOCX : real Word document via the docx UMD build (loaded on
  *       demand); falls back to a Word-compatible .doc HTML file
  *       when the CDN is unavailable.
@@ -11,23 +16,12 @@
 (function (global) {
   'use strict';
 
-  var TAG_CODE = { SCREAM: '::', NORMAL: '""', OT: 'OT', ST: 'ST' };
-  // What actually goes in front of the text. The scream tag already
-  // ends with its colon, so the line reads "::Scream text" — exactly
-  // two colons, while """, OT: and ST: keep their single separator.
-  var TAG_PREFIX = { SCREAM: '::', NORMAL: '"":', OT: 'OT:', ST: 'ST:' };
-  var TAG_COLORS = {
-    SCREAM: 'FF5C6C',
-    NORMAL: '4DA3FF',
-    OT: 'FF9F5C',
-    ST: 'B07CFF'
-  };
-
-  function tagCode(tag) {
-    return TAG_CODE[tag] || '""';
-  }
-  function prefixFor(tag) {
-    return TAG_PREFIX[tag] || '"":';
+  // A symbol that already ends with ":" is used verbatim ("::"
+  // stays exactly two colons); anything else gains one.
+  function prefixForSym(sym) {
+    sym = String(sym == null ? '' : sym).trim();
+    if (!sym) return ':';
+    return /:$/.test(sym) ? sym : sym + ':';
   }
 
   function escHtml(s) {
@@ -53,17 +47,28 @@
   }
 
   function lineFor(e) {
-    return prefixFor(e.tag) + flatten(e.text);
+    return prefixForSym(e.sym) + flatten(e.text);
   }
 
-  // The main deliverable: the TAG:TEXT script.
+  // The main deliverable: the SYMBOL:TEXT script with Page N
+  // headers and a blank line between pages.
   function toScript(state) {
-    var lines = [];
+    var lines = [], lastPage = null;
     orderedEntries(state).forEach(function (e) {
       if (!flatten(e.text)) return;
+      if (e.page !== lastPage) {
+        if (lastPage != null) lines.push('');
+        lines.push('Page ' + e.page);
+        lastPage = e.page;
+      }
       lines.push(lineFor(e));
     });
     return lines.length ? lines.join('\n') + '\n' : '';
+  }
+
+  function tagColor(state, tag) {
+    var t = state.tags && state.tags[tag];
+    return t && t.color ? t.color.replace('#', '').toUpperCase() : '4DA3FF';
   }
 
   // ---- DOCX (real Word file) ----
@@ -92,9 +97,9 @@
       children.push(new d.Paragraph({
         children: [
           new d.TextRun({
-            text: prefixFor(e.tag),
+            text: prefixForSym(e.sym),
             bold: true,
-            color: TAG_COLORS[e.tag] || '4DA3FF'
+            color: tagColor(state, e.tag)
           }),
           new d.TextRun({ text: flatten(e.text) })
         ],
@@ -120,8 +125,8 @@
         h.push('<h2>Page ' + e.page + '</h2>');
         lastPage = e.page;
       }
-      var color = '#' + (TAG_COLORS[e.tag] || '4DA3FF');
-      h.push('<p><b style="color:' + color + '">' + escHtml(prefixFor(e.tag)) + '</b> ' +
+      var color = '#' + tagColor(state, e.tag);
+      h.push('<p><b style="color:' + color + '">' + escHtml(prefixForSym(e.sym)) + '</b> ' +
              escHtml(flatten(e.text)) + '</p>');
     });
     h.push('</body></html>');
@@ -166,10 +171,7 @@
   }
 
   global.Exporters = {
-    TAG_CODE: TAG_CODE,
-    TAG_PREFIX: TAG_PREFIX,
-    tagCode: tagCode,
-    prefixFor: prefixFor,
+    prefixForSym: prefixForSym,
     flatten: flatten,
     lineFor: lineFor,
     toScript: toScript,
@@ -181,3 +183,4 @@
     orderedEntries: orderedEntries
   };
 })(typeof self !== 'undefined' ? self : globalThis);
+if (typeof module !== 'undefined' && module.exports) module.exports = global.Exporters;
