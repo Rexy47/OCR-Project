@@ -14,13 +14,18 @@
  *      outline polygon, convex hull, roughness (concavity),
  *      hull ratio (spikiness), sharp-turn fraction, tail
  *      evidence, border-ring ink coverage.
- *   5. Rule-based classification:
- *      NARRATION  – rectangular caption box
- *      SPEECH     – smooth ellipse, optional tail
- *      THOUGHT    – scalloped cloud, often with trail dots
- *      SHOUT      – spiky burst (many sharp outline turns)
- *      WHISPER    – smooth ellipse with broken/dashed outline
- *      UNKNOWN    – detected but not confidently classified
+ *   5. Rule-based classification (one of exactly five container
+ *      types — every detected bubble gets a usable tag):
+ *      NARRATION  – rectangular caption box                → []
+ *      SYSTEM     – dark rectangular panel (phone/system)  → {}
+ *      SPEECH     – smooth ellipse / any regular bubble    → ""
+ *      THOUGHT    – scalloped cloud, often with trail dots → ()
+ *      SHOUT      – spiky burst (many sharp outline turns) → ::
+ *      plus a `linkedTo` hint on bubbles that overlap the
+ *      bubble above them → connector (//) candidates.
+ *      There is deliberately no UNKNOWN and no WHISPER: an
+ *      unclassifiable container is still a speech bubble, and
+ *      a dashed/soft outline is still normal dialogue.
  * ============================================================ */
 (function (global) {
   'use strict';
@@ -29,9 +34,8 @@
     SPEECH: 'SPEECH',
     THOUGHT: 'THOUGHT',
     SHOUT: 'SHOUT',
-    WHISPER: 'WHISPER',
     NARRATION: 'NARRATION',
-    UNKNOWN: 'UNKNOWN'
+    SYSTEM: 'SYSTEM'
   };
 
   /* ---------------- mask building ---------------- */
@@ -284,7 +288,7 @@
       var leftMin = v, rightMin = v;
       for (j = 1; j <= 6; j++) {
         leftMin = Math.min(leftMin, filled[(i - j + NB) % NB]);
-        rightMin = Math.min(rightMin, filled[(i + j) % NB]);
+        rightMin = Math.min(rightMin, filled[(i + j + NB) % NB]);
       }
       if (v - leftMin >= minProm && v - rightMin >= minProm) peaks++;
     }
@@ -516,29 +520,43 @@
 
   function classify(f, cov, extra) {
     extra = extra || {};
-    var narrScore = f.fillRatio * (1 - Math.min(1, f.widthVar * 9));
+
+    // Rectangularity: near-constant row width + solid fill. An
+    // ellipse/circle always has widthVar > 0.2 (row width sweeps
+    // from 0 at the poles to max at the equator), so this cleanly
+    // separates boxes from bubbles.
+    var rectLike = f.widthVar < 0.07 && f.fillRatio > 0.68 && f.hullRatio < 1.15;
     var type, confidence;
 
-    if (narrScore > 0.86 && f.widthVar < 0.10) {
-      type = 'NARRATION'; confidence = narrScore;
-    } else if (!extra.dark && f.ellipseIoU > 0.78 && cov < 0.87 && f.roughness < 1.25) {
-      // smooth shape but broken / dashed outline
-      type = 'WHISPER';
-      confidence = Math.min(0.9, (0.87 - cov) / 0.35 + 0.25);
-    } else if (f.spikeEvents >= 8 && f.hullRatio > 1.22) {
-      // many alternating sharp protrusions + spiky silhouette
+    if (extra.dark && rectLike) {
+      // dark rectangular card → phone / system panel  {}
+      type = 'SYSTEM';
+      confidence = Math.min(0.95, 0.5 + f.fillRatio * 0.45);
+    } else if (!extra.dark && rectLike && f.hullRatio < 1.10) {
+      // white rectangular caption box  []
+      type = 'NARRATION';
+      confidence = Math.min(0.95, 0.4 + f.fillRatio * 0.5);
+    } else if ((f.spikeEvents >= 8 && f.hullRatio > 1.22) ||
+               (f.sharpCount >= 12 && f.hullRatio > 1.1)) {
+      // burst of sharp turns: many alternating protrusions + a
+      // spiky silhouette, OR a wavy-edged burst whose jaggedness
+      // shows in raw sharp-turn count (hand-drawn scream quads)
       type = 'SHOUT';
       confidence = Math.max(0.3, Math.min(0.99, f.spikeEvents / 18));
-    } else if (f.peaks >= 6 || (extra.dots >= 2 && f.roughness > 1.07)) {
-      // 6+ radial bumps (scallops), or trail-dot confirmation
+    } else if ((f.peaks >= 6 && f.scallops >= 3 && f.roughness > 1.02) ||
+               (extra.dots >= 2 && f.roughness > 1.07)) {
+      // 6+ radial bumps, scallop curvature runs AND a non-convex
+      // outline (hexagons share the peak count but are perfectly
+      // convex), or trail-dot confirmation  ()
       type = 'THOUGHT';
       confidence = Math.max(0.3, Math.min(0.99, 0.3 + f.peaks * 0.06 + (extra.dots ? 0.1 : 0)));
-    } else if (f.ellipseIoU > 0.78) {
-      type = 'SPEECH';
-      confidence = Math.max(0.3, Math.min(0.99, (f.ellipseIoU - 0.70) / 0.25 + (f.tailScore > 0.25 ? 0.15 : 0)));
     } else {
-      type = 'UNKNOWN';
-      confidence = 0.2;
+      // Everything else with an inked border is a speech bubble:
+      // smooth ellipses, phone-call hexagons, dashed-outline
+      // (whisper) bubbles, hand-drawn lumps. Never "unknown".
+      type = 'SPEECH';
+      confidence = Math.max(0.35, Math.min(0.99,
+        (Math.max(f.ellipseIoU, 0.6) - 0.55) / 0.4 + (f.tailScore > 0.25 ? 0.15 : 0)));
     }
     return { type: type, confidence: confidence };
   }
@@ -592,13 +610,18 @@
 
         f = features(comp, lc.labels, w, h);
         if (pass.dark) {
-          // strict-ish: black bubbles must be elliptical & reasonably solid
-          // (holes punched by light text are tolerated)
-          if (f.ellipseIoU < 0.75 || f.fillRatio < 0.45) continue;
+          // dark pass: black speech bubbles AND dark rectangular
+          // system/phone panels. Ellipses stay speech; the rect gate
+          // is loose because text holes punch fillRatio down.
+          if (f.ellipseIoU < 0.68 || f.fillRatio < 0.35) continue;
         } else {
-          // spiky shout bursts legitimately have a low fill ratio —
-          // strong spike evidence overrides the solidity gate
-          if (f.fillRatio < 0.45 && !(f.spikeEvents >= 8 && f.hullRatio > 1.2)) continue;
+          // solid containers only: an ellipse fills ≥ π/4 ≈ 0.79 of
+          // its box, rects ~0.95 — artwork blobs are irregular.
+          // Spiky shout bursts legitimately have a low fill ratio —
+          // strong spike evidence overrides the solidity gate.
+          var shouty = (f.spikeEvents >= 8 && f.hullRatio > 1.2) ||
+                       (f.sharpCount >= 12 && f.hullRatio > 1.1);
+          if (f.fillRatio < 0.55 && !shouty) continue;
           var cov0 = borderInkCoverage(comp, f, lc.labels, w, h, img, false, o.inkThreshold);
           if (o.requireInkBorder && cov0 < o.minBorderFrac) continue;
           keeps.push({ comp: comp, f: f, cov: cov0, dark: false });
@@ -702,6 +725,30 @@
 
     var finalBubbles = whites.concat(prunedDarks);
     finalBubbles.sort(function (a, b) { return a.cy - b.cy; });
+
+    // Connector (//) candidates: a bubble that overlaps — or shares an
+    // ink edge with — the bubble ABOVE it is usually the same
+    // speaker's second, linked bubble (balon penghubung). Mark the
+    // lower one with the index of its partner.
+    for (var bi2 = 0; bi2 < finalBubbles.length; bi2++) {
+      var lo = finalBubbles[bi2];
+      for (var bi3 = 0; bi3 < bi2; bi3++) {
+        var up = finalBubbles[bi3];
+        var ix = Math.max(0, Math.min(lo.x + lo.w, up.x + up.w) - Math.max(lo.x, up.x));
+        var iy = Math.max(0, Math.min(lo.y + lo.h, up.y + up.h) - Math.max(lo.y, up.y));
+        var interA = (ix * iy) / Math.min(lo.w * lo.h, up.w * up.h);
+        var vSep = lo.cy - up.cy;
+        var minH = Math.min(lo.h, up.h);
+        // vertical gap between the boxes (0 when they overlap): a
+        // shared ink edge leaves only a hairline gap
+        var gap = Math.max(0, Math.max(lo.y - (up.y + up.h), up.y - (lo.y + lo.h)));
+        var ox = ix / Math.min(lo.w, up.w);
+        if (vSep > 0.12 * minH &&
+            (interA > 0.14 || (ox > 0.3 && gap < 0.08 * minH))) {
+          lo.linkedTo = bi3;
+        }
+      }
+    }
 
     // label → bubble index map (white pass labels only)
     var labelToBubble = new Map();
