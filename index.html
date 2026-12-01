@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Manhwa OCR Studio</title>
-  <meta name="description" content="Browser-based OCR for manhwa and webtoons: detects every speech bubble, reads the text and exports a clean TAG:TEXT script (:: scream, &quot;&quot; normal, OT outer text, ST side text).">
+  <meta name="description" content="Browser-based OCR for manhwa and webtoons: detects every speech bubble, reads the text and exports a clean MARKER:TEXT script with editable tags — dialogue, thought, scream, narration, connector, outer and side text.">
   <meta name="theme-color" content="#3b6ef6">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
@@ -92,14 +92,9 @@
       </section>
 
       <section class="card">
-        <h2>Tags</h2>
-        <ul class="tag-legend">
-          <li><b class="tg g-scream">::</b><div><b>Scream</b><span>jagged / spiky bubble</span></div></li>
-          <li><b class="tg g-normal">""</b><div><b>Normal</b><span>regular bubble text</span></div></li>
-          <li><b class="tg g-ot">OT</b><div><b>Outer text</b><span>floating text, no bubble</span></div></li>
-          <li><b class="tg g-st">ST</b><div><b>Side text</b><span>no bubble, beside one</span></div></li>
-        </ul>
-        <p class="hint">Every block gets a row of tag buttons. Click one to set the tag, edit the text if the OCR slipped, then copy the script.</p>
+        <h2>Tag format</h2>
+        <div id="tagEditor" class="tag-editor"></div>
+        <p class="hint">Every symbol is editable — type any marker and all buttons, pins and output lines update live. The script uses <b>SYMBOL:</b> before the text (a symbol ending in “:” like <b>::</b> is used as-is). Each block also has a <i>custom…</i> field for one-off markers.</p>
       </section>
     </aside>
 

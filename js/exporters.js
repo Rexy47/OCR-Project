@@ -1,12 +1,12 @@
 /* ============================================================
- * exporters.js — SYMBOL:TEXT script output & download helpers
+ * exporters.js — MARKER:TEXT script output & download helpers
  * ------------------------------------------------------------
  * Script format (matches the official OCR format sheet):
  *   Page N
  *   “”:dialogue   ():thought    ::scream     []:narration
- *   //:connector  {}:system     OT:outer     ST:side
- *   TL/N:reader note
- * one line per block, blank line between pages. Symbols come from
+ *   //:connector  OT:outer      ST:side
+ *   (phone / system text = normal dialogue “”)
+ * one line per block, blank line between pages. Markers come from
  * the app's editable tag table (state.tags) or a block's custom
  * marker (entry.sym) — nothing is hardcoded here.
  * DOCX : real Word document via the docx UMD build (loaded on

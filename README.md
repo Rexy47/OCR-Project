@@ -3,26 +3,43 @@
 A fast, private, browser-based OCR tool for **manhwa / webtoons**. Drop in a strip
 (JPG, PNG, WebP, GIF, BMP, AVIF or PDF — including vertical webtoon strips up to
 **20,000 px tall**), and the app finds every speech bubble, reads the text, and
-exports a clean **TAG:TEXT script**.
+exports a clean **MARKER:TEXT script** with `Page N` headers.
 
 ## The output format
 
-Every text block becomes one line: `TAG:TEXT`
+Every text block becomes one line: `MARKER:TEXT`, grouped under `Page N`
+headers. All seven markers are **editable** in the “Tag format” card — the table
+below shows the defaults (a marker ending in `:` like `::` is used as-is, any
+other marker automatically gets `:` appended):
 
-| Tag | Button | Meaning |
-|---|---|---|
-| `::` | `::` | **Scream** — jagged / spiky bubble |
-| `""` | `""` | **Normal** — regular bubble text |
-| `OT` | `OT` | **Outer text** — floating text with no bubble (SFX, signs, captions) |
-| `ST` | `ST` | **Side text** — no bubble, right beside one (handwritten asides) |
+| Tag | Marker | Line looks like | Meaning |
+|---|---|---|---|
+| Dialogue | `“”` | `“”:Tap tap` | normal speech bubble · phone / system text |
+| Thought | `()` | `():(I should go)` | thinking / cloud bubble |
+| Scream | `::` | `::N-No!!` | jagged / spiky bubble |
+| Narration | `[]` | `[]:Last night's practice…` | rectangular caption box |
+| Connector | `//` | `//:He was under me…` | 2nd bubble linked to the one above |
+| Outer text | `OT` | `OT:We're going shopping!` | floating text, nowhere near a bubble |
+| Side text | `ST` | `ST:I'm really thirsty.` | small text in the corner of a bubble |
+
+One-off markers (e.g. `TL/N` for a reader note) can be typed into a block's
+*custom…* field — only that block uses it.
 
 Example script:
 
 ```
-"":IT'S BEEN HARD TO CATCH YOU LATELY. YOU'VE BEEN SO BUSY.
-"":SO, I HEARD YOU'VE BEEN HAVING A ROUGH TIME SINCE YOU MOVED OVER TO PLOUD?
-OT:STEP
-"":YOU KNOW, WHEN I FIRST STARTED THIS LABEL, THE THING I DOUBTED...
+Page 1
+“”:Tap tap
+“”:Sir!
+“”:It's been hard to catch you lately. You've been so busy.
+//:He was under me for over ten years, so i know him well enough.
+[]:Gyuwan Jeon CEO of Parang Entertainment
+
+Page 2
+“”:Yes, sir.
+():What, does he think i'm baekjun's secretary or something?
+OT:We're going shopping!
+ST:I'm really thirsty.
 ```
 
 ## Workflow
@@ -30,7 +47,8 @@ OT:STEP
 1. **Upload** — drag & drop, browse, or paste a screenshot straight into the page.
    Multiple files are processed in order; PDFs are rendered page by page.
 2. **Review** — every detected block gets a card on the right:
-   - one click on a tag button (`::` `""` `OT` `ST`) sets the block's tag,
+   - one click on a tag button sets the block's tag,
+   - the **custom…** field gives this block its own one-off marker,
    - the text is fully editable — fix any OCR slip inline,
    - delete false positives with the ✕ button,
    - `+ Add block` drops a manual block anywhere on the preview,
@@ -38,23 +56,30 @@ OT:STEP
 3. **Export** — the live preview at the bottom shows the exact script.
    **Copy script** (clipboard), **.txt**, or **.docx** (real Word file).
 
-Smart defaults do most of the tagging for you: spiky shout bursts start as `::`,
-regular bubbles (speech, thought, whisper, narration) as `""`, and loose text
-outside bubbles becomes `ST` when it sits near a bubble, `OT` otherwise.
+Smart defaults do most of the tagging: spiky bursts start as `::`, rectangular
+boxes as `[]`, dark rectangular panels (phone / system screens) as `“”`, scalloped
+clouds (or trail-dot bubbles) as `()`, a bubble that overlaps the one above it as
+`//`, regular bubbles as `“”`, and loose text outside bubbles becomes `ST` when
+it is small and sits in the corner of / beside a bubble, `OT` otherwise. Nothing
+is ever left “unknown” — whatever the geometric rules can't pin down simply
+starts as `“”` for you to re-tag.
 
 ## Accuracy features
 
 - **Border masking** — before a bubble is deep-scanned, everything outside the
   bubble interior is erased. Inked borders used to make Tesseract read garbage
   like `({}["`.
-- **Garbage filter** — empty whisper clouds and artwork fragments come back as
-  0–2 character junk; blocks with fewer than 3 letters/digits are hidden
+- **Garbage filter** — empty regions and artwork fragments come back as
+  0–2 character junk (널, i, ay); blocks with fewer than 3 letters/digits are hidden
   automatically (switchable in Settings).
 - **Text cleanup** — noise glyphs are stripped and the classic all-caps comic
   confusions are fixed (`1` → `I`, `0` → `O`) only when the surrounding text is
   letter-dominant, so real numbers like "10 YEARS" survive.
 - **Deep scan** — bubbles the fast tile pass misses are re-OCR'd individually,
-  upscaled, with inverted contrast for black "villain" bubbles.
+  upscaled, with inverted contrast for dark bubbles and panels.
+- **Connector detection** — bubbles that overlap the bubble above them are
+  tagged //, and two bubbles fused into one outline are split into separate
+  blocks automatically.
 - **Multi-language** — Korean + English by default; Japanese and both Chinese
   variants available.
 
@@ -78,15 +103,18 @@ an internet connection (the language model is cached afterwards).
 `js/bubbles.js` is a dependency-free computer-vision module (works in the
 browser and in Node):
 
-1. builds binary masks of bright bubble fills (plus a dark mask for
-   black "villain" bubbles),
+1. builds binary masks of bright bubble fills (plus a dark mask for dark
+   bubbles and system panels),
 2. morphological opening to denoise and separate weak merges,
 3. connected-component labeling with gutter/background rejection,
 4. per-bubble geometric features: moment-fitted ellipse IoU,
-   row-width variance, chord-smoothed perimeter, convex-hull roughness,
-   ink-ring coverage (also detects dashed whisper outlines), tail evidence,
-   spike events, radial prominence peaks, trail-dot confirmation,
-5. a rule-based decision tree classifies the bubble.
+   row-width variance (rectangularity), chord-smoothed perimeter,
+   convex-hull roughness, spike events, radial prominence peaks,
+   trail-dot confirmation, tail evidence,
+5. a rule-based decision tree classifies the bubble into exactly one of
+   SPEECH / THOUGHT / SHOUT / NARRATION / SYSTEM (never "unknown";
+   SYSTEM = dark phone/system panel, exported as normal dialogue `“”`),
+   and overlapping bubble pairs are marked as connector candidates.
 
 OCR then runs in overlapping vertical tiles at native resolution (so 20,000 px
 strips work), and every recognized word is mapped back into its bubble through
