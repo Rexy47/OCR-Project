@@ -27,12 +27,14 @@ Browser-based OCR for **manhwa / webtoon** pages. Everything runs 100% client-si
 4. Re-pin any mislabeled entry by clicking its pin tag.
 5. Copy all, or export as TXT / JSON / DOCX.
 
-## Run it on GitHub Pages
+## Publish it on GitHub Pages
 
-This repo includes a GitHub Actions workflow (`.github/workflows/deploy-pages.yml`) that publishes the site automatically on every push to `main`.
+1. Open **Settings → Pages** in this repository.
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+3. Choose branch **main**, folder **/(root)**, and press **Save**.
+4. The app goes live at the URL above within a minute or two — and every future push to `main` updates the site automatically.
 
-- Go to **Settings → Pages** and make sure the source is **GitHub Actions** (the workflow also tries to enable this itself on the first run).
-- After the workflow finishes, the app is live at the URL above.
+The repo contains a `.nojekyll` file, so Pages serves `index.html` exactly as-is, with no Jekyll build step.
 
 ## Run it locally
 
