@@ -12,10 +12,13 @@
  *      Tesseract read brackets like "({}[" before)
  *   4. loose text (words outside bubbles) → OT / ST blocks
  *   5. text cleanup (noise glyphs, 1→I / 0→O fixes) and garbage
- *      filtering (empty whisper clouds etc.)
+ *      filtering (empty regions, 1-2 char fragments)
  *   6. reading order + block numbering + UI
- * Output: TAG:TEXT  (:: scream · "" normal · OT outer · ST side)
- * All heavy libraries load on demand from CDN.
+ * Output: SYMBOL:TEXT, one line per block with Page N headers —
+ *   “”:dialogue  ():thought  ::scream  []:narration  //:connector
+ *   {}:system  OT:outer  ST:side  TL/N:note
+ * Every symbol is user-editable (Tag format card); each block can
+ * also carry its own custom marker. All libraries load on demand.
  * ============================================================ */
 (function () {
   'use strict';
@@ -33,16 +36,64 @@
   var TILE_OVERLAP = 130;
   var OCR_MAX_WIDTH = 1400;   // downscale very wide tiles for speed
 
-  // The four script tags. `code` is the button label; `prefix` is
-  // what lands in front of the text on the exported line:
-  //   ::scream   "":normal   OT:outer   ST:side
-  var TAGS = {
-    SCREAM: { code: '::', prefix: '::',  name: 'Scream',     hint: 'jagged / spiky bubble',  css: 'g-scream', color: '#ff5c6c' },
-    NORMAL: { code: '""', prefix: '"":', name: 'Normal',     hint: 'regular bubble text',    css: 'g-normal', color: '#4da3ff' },
-    OT:     { code: 'OT', prefix: 'OT:',  name: 'Outer text', hint: 'floating text, no bubble', css: 'g-ot',   color: '#ff9f5c' },
-    ST:     { code: 'ST', prefix: 'ST:',  name: 'Side text',  hint: 'no bubble, beside one',  css: 'g-st',    color: '#b07cff' }
+  // The nine script tags. `sym` is the EDITABLE symbol — what the
+  // user sees on buttons and what lands in front of the text:
+  //   “”:dialogue   ():thought   ::scream   []:narration
+  //   //:connector  {}:system    OT:outer   ST:side   TL/N:note
+  // A symbol that already ends with ":" is used verbatim ("::"
+  // stays exactly two colons); any other symbol gets ":" appended.
+  var DEFAULT_TAG_SYMS = {
+    NORMAL: '“”', THOUGHT: '()', SCREAM: '::', NARRATION: '[]',
+    CONNECT: '//', SYSTEM: '{}', OT: 'OT', ST: 'ST', TLN: 'TL/N'
   };
-  var TAG_KEYS = ['SCREAM', 'NORMAL', 'OT', 'ST'];
+  var TAGS = {
+    NORMAL:    { sym: '“”', name: 'Dialogue',    hint: 'normal speech bubble',                 css: 'g-normal',    color: '#4da3ff' },
+    THOUGHT:   { sym: '()', name: 'Thought',     hint: 'thinking / cloud bubble',              css: 'g-thought',   color: '#2bb3a3' },
+    SCREAM:    { sym: '::', name: 'Scream',      hint: 'jagged / spiky bubble',                css: 'g-scream',    color: '#ff5c6c' },
+    NARRATION: { sym: '[]', name: 'Narration',   hint: 'rectangular caption box',              css: 'g-narration', color: '#9aa7bd' },
+    CONNECT:   { sym: '//', name: 'Connector',   hint: 'second bubble linked to the one above', css: 'g-connect',  color: '#b07cff' },
+    SYSTEM:    { sym: '{}', name: 'System',      hint: 'phone / system panel',                 css: 'g-system',    color: '#22c55e' },
+    OT:        { sym: 'OT', name: 'Outer text',  hint: 'floating text, no bubble',             css: 'g-ot',        color: '#ff9f5c' },
+    ST:        { sym: 'ST', name: 'Side text',   hint: 'small text near a bubble',             css: 'g-st',        color: '#d946ef' },
+    TLN:       { sym: 'TL/N', name: 'Reader note', hint: 'TL / PR note for readers',           css: 'g-tln',       color: '#68738a' }
+  };
+  var TAG_KEYS = Object.keys(TAGS);
+  // bubble-engine container type → script tag key
+  var TYPE_TO_TAG = {
+    SPEECH: 'NORMAL', THOUGHT: 'THOUGHT', SHOUT: 'SCREAM',
+    NARRATION: 'NARRATION', SYSTEM: 'SYSTEM'
+  };
+
+  // Resolve the output prefix for a symbol: symbols ending in ":"
+  // pass through ("::" → "::"), everything else gains one ("OT" →
+  // "OT:", "“”" → "“”:"). A block may override the tag symbol with
+  // its own custom marker via e.customSym.
+  function prefixForSym(sym) {
+    sym = String(sym == null ? '' : sym).trim();
+    if (!sym) return ':';
+    return /:$/.test(sym) ? sym : sym + ':';
+  }
+  function entryPrefix(e) {
+    var sym = (e.customSym != null && e.customSym !== '') ? e.customSym : TAGS[e.tag].sym;
+    return prefixForSym(sym);
+  }
+
+  function loadTagSymbols() {
+    try {
+      var raw = localStorage.getItem('manhwaocr-tags-v1');
+      if (!raw) return;
+      var s = JSON.parse(raw);
+      TAG_KEYS.forEach(function (k) {
+        if (typeof s[k] === 'string' && s[k].trim()) TAGS[k].sym = s[k].trim();
+      });
+    } catch (e) { /* private mode / corrupt json */ }
+  }
+  function saveTagSymbols() {
+    var s = {};
+    TAG_KEYS.forEach(function (k) { s[k] = TAGS[k].sym; });
+    try { localStorage.setItem('manhwaocr-tags-v1', JSON.stringify(s)); } catch (e) {}
+  }
+  loadTagSymbols();
 
   var DEFAULT_SETTINGS = {
     lang: 'kor+eng',
@@ -134,6 +185,47 @@
       state.sheets.forEach(function (sh) {
         sh.outlinesSvg.style.display = settings.outlines ? '' : 'none';
       });
+    });
+  }
+
+  // Tag format editor: one row per tag, the symbol is a text input.
+  // Editing a symbol updates every button, pin and output line live.
+  function bindTagEditorUI() {
+    var box = $('tagEditor');
+    if (!box) return;
+    box.innerHTML = '';
+    TAG_KEYS.forEach(function (k) {
+      var t = TAGS[k];
+      var row = el('div', 'trow');
+      var swatch = el('span', 'tswatch ' + t.css);
+      var input = document.createElement('input');
+      input.className = 'tsym';
+      input.type = 'text';
+      input.value = t.sym;
+      input.spellcheck = false;
+      input.setAttribute('aria-label', 'Symbol for ' + t.name);
+      input.title = 'Editable symbol — used as SYMBOL: before the text';
+      var label = el('div', 'tinfo');
+      label.appendChild(el('b', null, t.name));
+      label.appendChild(el('span', null, t.hint));
+
+      input.addEventListener('input', function () {
+        var v = this.value;
+        t.sym = v.trim() || DEFAULT_TAG_SYMS[k];
+        saveTagSymbols();
+        renderResults();
+        state.sheets.forEach(function (sh) { renderSheetContent(sh); });
+        updateStats();
+        updateOutput();
+      });
+      input.addEventListener('blur', function () {
+        this.value = t.sym; // show the effective symbol again
+      });
+
+      row.appendChild(swatch);
+      row.appendChild(input);
+      row.appendChild(label);
+      box.appendChild(row);
     });
   }
 
@@ -330,14 +422,24 @@
       }
 
       // build entries for detected bubbles — the tag is only a smart
-      // default (shout bursts → ::), the user refines it with buttons
+      // default (spiky burst → ::, dark rect → {}), the user refines
+      // it with the tag buttons or a custom symbol
       det.bubbles.forEach(function (b) {
+        var baseTag = TYPE_TO_TAG[b.type] || 'NORMAL';
+        var tag = baseTag;
+        // connector: this bubble overlaps the bubble above it and
+        // carries the same container style (scream links to scream,
+        // ellipse links to ellipse) → second, linked bubble (//)
+        if (b.linkedTo != null && b.linkedTo >= 0) {
+          var up = det.bubbles[b.linkedTo];
+          if (up && (TYPE_TO_TAG[up.type] || 'NORMAL') === baseTag) tag = 'CONNECT';
+        }
         state.entries.push({
           id: state.nextId++, sheetId: sheet.id, page: pageNum,
           num: 0,
-          tag: b.type === 'SHOUT' ? 'SCREAM' : 'NORMAL',
+          tag: tag, customSym: null,
           confidence: b.confidence, dark: !!b.dark,
-          manual: false, looseEntry: false,
+          manual: false, looseEntry: false, splitFrom: null,
           x: b.x, y: b.y, w: b.w, h: b.h, cx: b.cx, cy: b.cy,
           polygon: b.polygon, labelId: b.labelId,
           words: [], text: ''
@@ -350,13 +452,15 @@
       if (state.cancelFlag) return;
       // ---- 3. assemble text per bubble from mapped words
       assembleText(sheet);
+      // ---- 3b. split fused connector bubbles into // blocks
+      splitConnected(sheet);
       // ---- 4. deep scan bubbles that ended up empty
       return deepScan(sheet);
     }).then(function () {
       if (state.cancelFlag) return;
       // ---- 5. loose text (OT / ST blocks)
       if (settings.loose) collectLooseText(sheet);
-      // ---- 6. drop empty / garbage blocks (tiny whisper clouds…)
+      // ---- 6. drop empty / garbage blocks (empty regions, noise)
       applyAutoHide(sheet);
       // ---- 7. reading order + render
       renumberBlocks();
@@ -690,6 +794,98 @@
     });
   }
 
+  /* ---------------- connector split (fused bubbles) ---------------- */
+
+  // Two bubbles fused into one outline (balon penghubung) come back
+  // from detection as ONE bubble whose words sit in two clearly
+  // separated line groups. Split those blocks: the first group keeps
+  // the bubble's tag, every later group becomes a // connector block.
+  function splitConnected(sheet) {
+    var entries = state.entries.filter(function (e) {
+      return e.sheetId === sheet.id && !e.manual && !e.looseEntry && !e.splitFrom;
+    });
+    entries.forEach(function (e) {
+      var words = e.words || [];
+      if (words.length < 4) return;
+      var ws = words.slice().sort(function (a, b) {
+        return (a.y0 + a.y1) - (b.y0 + b.y1);
+      });
+      // rebuild the line grouping exactly like wordsToText
+      var lines = [];
+      ws.forEach(function (w) {
+        var mid = (w.y0 + w.y1) / 2;
+        var placed = false;
+        for (var i = lines.length - 1; i >= 0; i--) {
+          var L = lines[i];
+          if (mid >= L.top && mid <= L.bottom) { L.words.push(w); placed = true; break; }
+          if (mid - L.bottom > 4) break;
+        }
+        if (!placed) {
+          var h = w.y1 - w.y0;
+          lines.push({ top: mid - h * 0.6, bottom: mid + h * 0.6, words: [w] });
+        }
+      });
+      if (lines.length < 2) return;
+      var hs = lines.map(function (L) { return L.bottom - L.top; })
+        .sort(function (a, b) { return a - b; });
+      var medH = hs[Math.floor(hs.length / 2)];
+      if (!(medH > 0)) return;
+      var span = lines[lines.length - 1].bottom - lines[0].top;
+      // only trust the split on a genuinely tall bubble
+      if (span < medH * 2.3) return;
+      // split at large vertical gaps between line groups
+      var groups = [], cur = [lines[0]];
+      for (var j = 1; j < lines.length; j++) {
+        var gap = lines[j].top - cur[cur.length - 1].bottom;
+        if (gap > medH * 1.8) { groups.push(cur); cur = [lines[j]]; }
+        else cur.push(lines[j]);
+      }
+      groups.push(cur);
+      if (groups.length < 2) return;
+
+      var inserted = [];
+      groups.forEach(function (g, gi) {
+        var gw = [];
+        g.forEach(function (L) { gw = gw.concat(L.words); });
+        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        gw.forEach(function (w) {
+          if (w.x0 < x0) x0 = w.x0; if (w.y0 < y0) y0 = w.y0;
+          if (w.x1 > x1) x1 = w.x1; if (w.y1 > y1) y1 = w.y1;
+        });
+        var norm = {
+          x: x0 / sheet.width, y: y0 / sheet.height,
+          w: (x1 - x0) / sheet.width, h: (y1 - y0) / sheet.height,
+          cx: (x0 + x1) / 2 / sheet.width, cy: (y0 + y1) / 2 / sheet.height
+        };
+        if (gi === 0) {
+          e.words = gw;
+          e.text = cleanText(wordsToText(gw));
+          // deep scan must crop to this group only, not the whole
+          // fused outline
+          e.polygon = null;
+          e.x = norm.x; e.y = norm.y; e.w = norm.w; e.h = norm.h;
+          e.cx = norm.cx; e.cy = norm.cy;
+          return;
+        }
+        inserted.push({
+          id: state.nextId++, sheetId: sheet.id, page: sheet.page, num: 0,
+          tag: 'CONNECT', customSym: null,
+          confidence: e.confidence, dark: e.dark,
+          manual: false, looseEntry: false, splitFrom: e.id,
+          x: norm.x, y: norm.y, w: norm.w, h: norm.h,
+          cx: norm.cx, cy: norm.cy,
+          polygon: null, labelId: e.labelId,
+          words: gw, text: cleanText(wordsToText(gw))
+        });
+      });
+      if (inserted.length) {
+        var at = state.entries.indexOf(e) + 1;
+        var args = [at, 0].concat(inserted);
+        Array.prototype.splice.apply(state.entries, args);
+      }
+    });
+  }
+
   /* ---------------- loose text (OT / ST) ---------------- */
 
   function collectLooseText(sheet) {
@@ -698,8 +894,9 @@
     var bubbles = state.entries.filter(function (e) {
       return e.sheetId === sheet.id && !e.manual && !e.looseEntry;
     });
-    // "near a bubble" margin for the ST tag
-    var m = Math.max(sheet.width, sheet.height) * 0.09;
+    // "near a bubble" margin for the ST tag — ST sits in the corner
+    // of / right beside a bubble; anything further out is OT
+    var m = Math.max(sheet.width, sheet.height) * 0.06;
     // cluster words by proximity into pseudo-blocks
     var clusters = [];
     loose.forEach(function (w) {
@@ -728,8 +925,8 @@
       });
       state.entries.push({
         id: state.nextId++, sheetId: sheet.id, page: sheet.page, num: 0,
-        tag: near ? 'ST' : 'OT',
-        confidence: 0.5, dark: false, manual: false, looseEntry: true,
+        tag: near ? 'ST' : 'OT', customSym: null,
+        confidence: 0.5, dark: false, manual: false, looseEntry: true, splitFrom: null,
         x: c.x0 / sheet.width, y: c.y0 / sheet.height,
         w: (c.x1 - c.x0) / sheet.width, h: (c.y1 - c.y0) / sheet.height,
         cx: (c.x0 + c.x1) / 2 / sheet.width, cy: (c.y0 + c.y1) / 2 / sheet.height,
@@ -740,7 +937,7 @@
 
   /* ---------------- garbage filtering ---------------- */
 
-  // Empty whisper clouds and artwork fragments come back from OCR as
+  // Empty regions and artwork fragments come back from OCR as
   // 0–2 character junk ("널", "i", "ay"). Real dialogue never does.
   function applyAutoHide(sheet) {
     if (!settings.autoHide) return;
@@ -831,8 +1028,8 @@
       var id = state.nextId++;
       state.entries.push({
         id: id, sheetId: sheet.id, page: sheet.page, num: 0,
-        tag: 'NORMAL', confidence: 1, dark: false,
-        manual: true, looseEntry: false,
+        tag: 'NORMAL', customSym: null, confidence: 1, dark: false,
+        manual: true, looseEntry: false, splitFrom: null,
         x: Math.max(0, cx - 0.05), y: Math.max(0, cy - 0.03),
         w: 0.1, h: 0.06, cx: cx, cy: cy, polygon: null, text: ''
       });
@@ -908,23 +1105,52 @@
       var numBadge = el('span', 'entry-num', String(e.num));
       e.numEl = numBadge;
 
+      // one button per tag — click to set it
       var btns = el('div', 'tagbtns');
       TAG_KEYS.forEach(function (k) {
-        var b = el('button', 'tb ' + TAGS[k].css + (e.tag === k ? ' active' : ''), TAGS[k].code);
+        var b = el('button', 'tb ' + TAGS[k].css, TAGS[k].sym);
         b.type = 'button';
+        b.dataset.tag = k;
         b.title = TAGS[k].name + ' — ' + TAGS[k].hint;
         b.addEventListener('click', function () {
           e.tag = k;
-          Array.prototype.forEach.call(btns.children, function (x) {
-            x.classList.toggle('active', x === b);
-          });
-          card.className = 'entry ' + TAGS[k].css;
+          e.customSym = null;
+          symInput.value = '';
+          refreshCard();
           renderSheetContent(findSheet(e.sheetId));
           updateStats();
           updateOutput();
         });
         btns.appendChild(b);
       });
+
+      // custom marker for this block only — type any symbol and
+      // press Enter / blur: the line becomes CUSTOMSYMBOL:text
+      var symInput = document.createElement('input');
+      symInput.className = 'sym-input';
+      symInput.type = 'text';
+      symInput.value = e.customSym || '';
+      symInput.placeholder = 'custom…';
+      symInput.spellcheck = false;
+      symInput.title = 'Custom marker for this block only (e.g. PR/N)';
+      symInput.setAttribute('aria-label', 'Custom marker for block ' + e.num);
+      symInput.addEventListener('change', function () {
+        var v = this.value.trim();
+        e.customSym = v ? v : null;
+        refreshCard();
+        renderSheetContent(findSheet(e.sheetId));
+        updateOutput();
+      });
+
+      function refreshCard() {
+        card.className = 'entry ' + (TAGS[e.tag] || TAGS.NORMAL).css +
+          (e.customSym ? ' custom' : '');
+        Array.prototype.forEach.call(btns.children, function (x) {
+          x.classList.toggle('active', !e.customSym && x.dataset.tag === e.tag);
+        });
+        if (e.pinEl) e.pinEl.className = 'pin ' + (TAGS[e.tag] || TAGS.NORMAL).css;
+      }
+      refreshCard();
 
       var del = el('button', 'entry-del', '✕');
       del.type = 'button';
@@ -933,6 +1159,7 @@
 
       head.appendChild(numBadge);
       head.appendChild(btns);
+      head.appendChild(symInput);
       head.appendChild(del);
 
       var ta = document.createElement('textarea');
@@ -946,6 +1173,7 @@
       foot.appendChild(el('span', null, 'page ' + e.page));
       if (e.manual) foot.appendChild(el('span', null, 'manual'));
       if (e.looseEntry) foot.appendChild(el('span', null, 'outside bubble'));
+      if (e.splitFrom) foot.appendChild(el('span', null, 'split'));
 
       card.appendChild(head);
       card.appendChild(ta);
@@ -988,24 +1216,30 @@
   }
 
   function updateStats() {
-    var counts = { SCREAM: 0, NORMAL: 0, OT: 0, ST: 0 };
+    var counts = {};
     state.entries.forEach(function (e) { counts[e.tag] = (counts[e.tag] || 0) + 1; });
     var parts = TAG_KEYS.filter(function (k) { return counts[k]; })
-      .map(function (k) { return counts[k] + ' ' + TAGS[k].code; });
+      .map(function (k) { return counts[k] + ' ' + TAGS[k].sym; });
     $('bubbleStats').textContent = state.entries.length
       ? state.entries.length + ' blocks — ' + parts.join(' · ')
       : '';
     $('blockCount').textContent = String(state.entries.length);
   }
 
-  // live preview of the exported script
+  // live preview of the exported script — Page N headers, blank
+  // line between pages, one SYMBOL:TEXT line per block
   function updateOutput() {
     var es = state.entries.slice().sort(function (a, b) { return a.num - b.num; });
-    var lines = [];
+    var lines = [], lastPage = null;
     es.forEach(function (e) {
       var t = Exporters.flatten(e.text);
       if (!t) return;
-      lines.push((TAGS[e.tag] || TAGS.NORMAL).prefix + t);
+      if (e.page !== lastPage) {
+        if (lastPage != null) lines.push('');
+        lines.push('Page ' + e.page);
+        lastPage = e.page;
+      }
+      lines.push(entryPrefix(e) + t);
     });
     $('outPreview').textContent = lines.length ? lines.join('\n') : '— nothing yet —';
   }
@@ -1025,8 +1259,19 @@
   function exportState() {
     return {
       fileName: state.fileName,
+      tags: (function () {
+        var t = {};
+        TAG_KEYS.forEach(function (k) {
+          t[k] = { sym: TAGS[k].sym, name: TAGS[k].name, color: TAGS[k].color };
+        });
+        return t;
+      })(),
       entries: state.entries.map(function (e) {
-        return { num: e.num, page: e.page, tag: e.tag, text: e.text };
+        return {
+          num: e.num, page: e.page, tag: e.tag,
+          sym: (e.customSym != null && e.customSym !== '') ? e.customSym : TAGS[e.tag].sym,
+          text: e.text
+        };
       })
     };
   }
@@ -1104,6 +1349,7 @@
 
   function init() {
     bindSettingsUI();
+    bindTagEditorUI();
     bindExports();
 
     var dz = $('dropzone');
