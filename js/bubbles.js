@@ -596,7 +596,9 @@
           // (holes punched by light text are tolerated)
           if (f.ellipseIoU < 0.75 || f.fillRatio < 0.45) continue;
         } else {
-          if (f.fillRatio < 0.45) continue;
+          // spiky shout bursts legitimately have a low fill ratio —
+          // strong spike evidence overrides the solidity gate
+          if (f.fillRatio < 0.45 && !(f.spikeEvents >= 8 && f.hullRatio > 1.2)) continue;
           var cov0 = borderInkCoverage(comp, f, lc.labels, w, h, img, false, o.inkThreshold);
           if (o.requireInkBorder && cov0 < o.minBorderFrac) continue;
           keeps.push({ comp: comp, f: f, cov: cov0, dark: false });

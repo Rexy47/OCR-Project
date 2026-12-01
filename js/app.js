@@ -235,7 +235,7 @@
       });
     }).then(function (w) {
       ocrWorker = w; ocrWorkerLang = settings.lang;
-      return w.setParameters({ tessedit_pageseg_mode: '11' }); // sparse text
+      return w.setParameters({ tessedit_pageseg_mode: '3' }); // auto layout — finds text inside bordered boxes that sparse mode misses
     }).then(function () { return ocrWorker; });
   }
   var workerProgress = 0;
@@ -472,6 +472,14 @@
     });
   }
 
+  var LETTER_RE = (function () {
+    try { if (/\p{L}/u.test('a')) return /\p{L}|\p{N}/u; } catch (e) {}
+    return /[A-Za-z0-9\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+  })();
+  // A "word" made only of brackets and symbols is almost always the
+  // OCR engine reading a bubble border or artwork strokes — not text.
+  function hasLetterOrDigit(t) { return LETTER_RE.test(t); }
+
   // tesseract.js v5 nests words in blocks → paragraphs → lines → words;
   // older builds expose data.words directly. Handle both.
   function extractWords(data, yOff, scale) {
@@ -480,6 +488,7 @@
       if (!w || !w.text) return;
       var t = w.text.replace(/\s+/g, ' ').trim();
       if (!t) return;
+      if (!hasLetterOrDigit(t)) return;
       if (w.confidence != null && w.confidence < 40) return;
       var bb = w.bbox;
       if (!bb) return;
@@ -613,6 +622,37 @@
 
   /* ---------------- deep scan ---------------- */
 
+  // Path2D of the bubble interior in deep-scan crop coordinates,
+  // inset toward the centroid so the inked border stroke is erased.
+  // Falls back to an inset bbox for entries without a polygon.
+  function bubbleInteriorPath(e, sheet, cropX, cropY, up) {
+    var INSET = 0.90;
+    var pts = [], i;
+    if (e.polygon && e.polygon.length >= 3) {
+      for (i = 0; i < e.polygon.length; i++) {
+        pts.push([(e.polygon[i][0] * sheet.width - cropX) * up,
+                  (e.polygon[i][1] * sheet.height - cropY) * up]);
+      }
+    } else {
+      var bx0 = (e.x * sheet.width - cropX) * up, by0 = (e.y * sheet.height - cropY) * up;
+      var bx1 = ((e.x + e.w) * sheet.width - cropX) * up, by1 = ((e.y + e.h) * sheet.height - cropY) * up;
+      if (bx1 - bx0 < 16 * up || by1 - by0 < 16 * up) return null;
+      var iw = (bx1 - bx0) * 0.10, ih = (by1 - by0) * 0.10;
+      pts = [[bx0 + iw, by0 + ih], [bx1 - iw, by0 + ih], [bx1 - iw, by1 - ih], [bx0 + iw, by1 - ih]];
+    }
+    if (pts.length < 3) return null;
+    var cx = 0, cy = 0;
+    for (i = 0; i < pts.length; i++) { cx += pts[i][0]; cy += pts[i][1]; }
+    cx /= pts.length; cy /= pts.length;
+    var path = new Path2D();
+    path.moveTo(cx + (pts[0][0] - cx) * INSET, cy + (pts[0][1] - cy) * INSET);
+    for (i = 1; i < pts.length; i++) {
+      path.lineTo(cx + (pts[i][0] - cx) * INSET, cy + (pts[i][1] - cy) * INSET);
+    }
+    path.closePath();
+    return path;
+  }
+
   function deepScan(sheet) {
     var empties = state.entries.filter(function (e) {
       return e.sheetId === sheet.id && !e.manual && !e.text;
@@ -640,19 +680,31 @@
           if (e.dark) ctx.filter = 'invert(1)'; // black bubble → light text becomes dark
           ctx.drawImage(sheet.source, x, y, w, h, 0, 0, c.width, c.height);
           ctx.filter = 'none';
+          // Erase everything outside the bubble interior (border ring,
+          // artwork): Tesseract reads curved borders as brackets and a
+          // ring around the text can stop it finding the text at all.
+          var maskPath = bubbleInteriorPath(e, sheet, x, y, up);
+          if (maskPath) {
+            ctx.globalCompositeOperation = 'destination-in';
+            ctx.fill(maskPath);
+            ctx.globalCompositeOperation = 'destination-over';
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.globalCompositeOperation = 'source-over';
+          }
           return worker.recognize(c, {}, { text: true }).then(function (res) {
             var t = (res.data.text || '').replace(/\s+\n/g, '\n').trim();
-            if (t) e.text = t;
+            if (t && hasLetterOrDigit(t)) e.text = t;
             c.width = c.height = 1;
           });
         });
       });
       return chain.then(function () {
-        return worker.setParameters({ tessedit_pageseg_mode: '11' });
+        return worker.setParameters({ tessedit_pageseg_mode: '3' });
       });
     }).catch(function (err) {
       console.warn('deep scan failed', err);
-      return getWorker().then(function (w) { return w.setParameters({ tessedit_pageseg_mode: '11' }); })
+      return getWorker().then(function (w) { return w.setParameters({ tessedit_pageseg_mode: '3' }); })
         .catch(function () {});
     });
   }
