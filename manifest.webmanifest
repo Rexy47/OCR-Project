@@ -1,0 +1,17 @@
+{
+  "name": "Manhwa OCR — Webtoon Bubble Reader",
+  "short_name": "Manhwa OCR",
+  "description": "Browser OCR for manhwa and webtoons with bubble detection and structured export.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#101319",
+  "theme_color": "#101319",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
