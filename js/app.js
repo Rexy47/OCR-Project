@@ -1,5 +1,5 @@
 /* ============================================================
- * app.js — Manhwa OCR application logic
+ * app.js — Manhwa OCR Studio
  * ------------------------------------------------------------
  * Pipeline: file → decode (image / pdf.js) → per sheet:
  *   1. bubble detection (Bubbles.detectBubbles on a downscaled
@@ -7,9 +7,14 @@
  *   2. OCR in vertical tiles at native resolution (handles
  *      20,000 px strips), word boxes mapped back into bubbles
  *      through the detection label mask
- *   3. deep scan: per-bubble re-OCR (inverted for black
- *      bubbles) when the tile pass found nothing
- *   4. reading order + pin numbering + UI rendering
+ *   3. deep scan: per-bubble re-OCR with everything outside the
+ *      bubble interior masked out (the inked border ring made
+ *      Tesseract read brackets like "({}[" before)
+ *   4. loose text (words outside bubbles) → OT / ST blocks
+ *   5. text cleanup (noise glyphs, 1→I / 0→O fixes) and garbage
+ *      filtering (empty whisper clouds etc.)
+ *   6. reading order + block numbering + UI
+ * Output: TAG:TEXT  (:: scream · "" normal · OT outer · ST side)
  * All heavy libraries load on demand from CDN.
  * ============================================================ */
 (function () {
@@ -28,33 +33,24 @@
   var TILE_OVERLAP = 130;
   var OCR_MAX_WIDTH = 1400;   // downscale very wide tiles for speed
 
+  // The four script tags. `code` is the button label; `prefix` is
+  // what lands in front of the text on the exported line:
+  //   ::scream   "":normal   OT:outer   ST:side
+  var TAGS = {
+    SCREAM: { code: '::', prefix: '::',  name: 'Scream',     hint: 'jagged / spiky bubble',  css: 'g-scream', color: '#ff5c6c' },
+    NORMAL: { code: '""', prefix: '"":', name: 'Normal',     hint: 'regular bubble text',    css: 'g-normal', color: '#4da3ff' },
+    OT:     { code: 'OT', prefix: 'OT:',  name: 'Outer text', hint: 'floating text, no bubble', css: 'g-ot',   color: '#ff9f5c' },
+    ST:     { code: 'ST', prefix: 'ST:',  name: 'Side text',  hint: 'no bubble, beside one',  css: 'g-st',    color: '#b07cff' }
+  };
+  var TAG_KEYS = ['SCREAM', 'NORMAL', 'OT', 'ST'];
+
   var DEFAULT_SETTINGS = {
     lang: 'kor+eng',
     dir: 'ltr',
     sensitivity: 'normal',
-    deepScan: true,
-    detectDark: true,
-    includeLoose: false,
-    outlines: true,
-    template: '[{pin}|{label}] {text}',
-    labels: {
-      SPEECH: 'SPEAKING',
-      THOUGHT: 'THINKING',
-      SHOUT: 'SHOUT',
-      WHISPER: 'WHISPER',
-      NARRATION: 'NARRATION',
-      SFX: 'SFX',
-      UNKNOWN: 'UNKNOWN'
-    }
-  };
-  var APP_TYPES = ['SPEECH', 'THOUGHT', 'SHOUT', 'WHISPER', 'NARRATION', 'SFX', 'UNKNOWN'];
-  var TYPE_CSS = {
-    SPEECH: 't-speech', THOUGHT: 't-thought', SHOUT: 't-shout',
-    WHISPER: 't-whisper', NARRATION: 't-narration', SFX: 't-sfx', UNKNOWN: 't-unknown'
-  };
-  var TYPE_COLOR_HEX = {
-    SPEECH: '#4da3ff', THOUGHT: '#b07cff', SHOUT: '#ff5c6c',
-    WHISPER: '#ffd166', NARRATION: '#3ddc97', SFX: '#ff9f5c', UNKNOWN: '#98a2b3'
+    loose: true,      // capture text outside bubbles → OT / ST
+    autoHide: true,   // drop empty / garbage blocks
+    outlines: true
   };
   var SENSITIVITY = {
     low:    { minArea: 2600, chromaMax: 30 },
@@ -66,15 +62,15 @@
 
   var state = {
     fileName: '',
-    sheets: [],   // {id, page, width, height, previewUrl, sheetEl, pinsLayer, outlinesSvg}
-    entries: [],  // {id, sheetId, page, pin, type, confidence, dark, manual, x,y,w,h,cx,cy, polygon, text}
-    nextPin: 1,
+    sheets: [],   // {id, page, pdfPage, width, height, previewUrl, sheetEl, pinsLayer, outlinesSvg, det, detScale, detW, detH, words}
+    entries: [],  // {id, sheetId, page, num, tag, confidence, dark, manual, looseEntry, x,y,w,h,cx,cy,polygon,labelId,words,text}
     nextId: 1,
     running: false,
     cancelFlag: false
   };
   var settings = loadSettings();
   var ocrWorker = null, ocrWorkerLang = null;
+  var workerProgress = 0;
 
   /* ---------------- tiny DOM helpers ---------------- */
 
@@ -105,100 +101,39 @@
   /* ---------------- settings ---------------- */
 
   function loadSettings() {
+    var base = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
     try {
-      var raw = localStorage.getItem('manhwaocr-settings');
-      if (!raw) return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+      var raw = localStorage.getItem('manhwaocr-settings-v2');
+      if (!raw) return base;
       var s = JSON.parse(raw);
-      var merged = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
-      Object.keys(s).forEach(function (k) { merged[k] = s[k]; });
-      merged.labels = Object.assign({}, DEFAULT_SETTINGS.labels, s.labels || {});
-      return merged;
-    } catch (e) {
-      return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
-    }
+      Object.keys(base).forEach(function (k) {
+        if (s[k] !== undefined) base[k] = s[k];
+      });
+    } catch (e) { /* private mode / corrupt json */ }
+    return base;
   }
   function saveSettings() {
-    try { localStorage.setItem('manhwaocr-settings', JSON.stringify(settings)); } catch (e) { /* private mode */ }
+    try { localStorage.setItem('manhwaocr-settings-v2', JSON.stringify(settings)); } catch (e) {}
   }
 
   function bindSettingsUI() {
     $('langSel').value = settings.lang;
     $('dirSel').value = settings.dir;
     $('sensSel').value = settings.sensitivity;
-    $('deepScanChk').checked = settings.deepScan;
-    $('darkChk').checked = settings.detectDark;
-    $('looseChk').checked = settings.includeLoose;
+    $('looseChk').checked = settings.loose;
+    $('autoHideChk').checked = settings.autoHide;
     $('outlinesChk').checked = settings.outlines;
-    $('templateInput').value = settings.template;
 
     $('langSel').addEventListener('change', function () { settings.lang = this.value; saveSettings(); });
-    $('dirSel').addEventListener('change', function () { settings.dir = this.value; saveSettings(); renumberPins(); });
+    $('dirSel').addEventListener('change', function () { settings.dir = this.value; saveSettings(); renumberBlocks(); updateStats(); updateOutput(); });
     $('sensSel').addEventListener('change', function () { settings.sensitivity = this.value; saveSettings(); });
-    $('deepScanChk').addEventListener('change', function () { settings.deepScan = this.checked; saveSettings(); });
-    $('darkChk').addEventListener('change', function () { settings.detectDark = this.checked; saveSettings(); });
-    $('looseChk').addEventListener('change', function () { settings.includeLoose = this.checked; saveSettings(); });
+    $('looseChk').addEventListener('change', function () { settings.loose = this.checked; saveSettings(); });
+    $('autoHideChk').addEventListener('change', function () { settings.autoHide = this.checked; saveSettings(); });
     $('outlinesChk').addEventListener('change', function () {
       settings.outlines = this.checked; saveSettings();
       state.sheets.forEach(function (sh) {
         sh.outlinesSvg.style.display = settings.outlines ? '' : 'none';
       });
-    });
-
-    $('templateInput').addEventListener('input', function () {
-      settings.template = this.value; saveSettings(); updateTemplatePreview();
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('#tokenChips button'), function (b) {
-      b.addEventListener('click', function () {
-        var ta = $('templateInput');
-        var pos = ta.selectionStart || ta.value.length;
-        ta.value = ta.value.slice(0, pos) + b.dataset.token + ta.value.slice(ta.selectionEnd || pos);
-        ta.focus();
-        ta.selectionStart = ta.selectionEnd = pos + b.dataset.token.length;
-        settings.template = ta.value; saveSettings(); updateTemplatePreview();
-      });
-    });
-
-    // labels editor
-    var grid = $('labelsGrid');
-    grid.innerHTML = '';
-    APP_TYPES.forEach(function (t) {
-      var chip = el('div', 'label-chip');
-      var dot = el('span', 'dot');
-      dot.style.background = TYPE_COLOR_HEX[t];
-      var input = el('input');
-      input.type = 'text';
-      input.value = settings.labels[t];
-      input.title = 'Label used for ' + t + ' bubbles';
-      input.addEventListener('input', function () {
-        settings.labels[t] = this.value; saveSettings(); updateTemplatePreview();
-      });
-      chip.appendChild(dot); chip.appendChild(input);
-      grid.appendChild(chip);
-    });
-
-    // legend
-    var lg = $('legend');
-    lg.innerHTML = '';
-    APP_TYPES.forEach(function (t) {
-      var s = el('span');
-      var i = el('i'); i.style.background = TYPE_COLOR_HEX[t];
-      s.appendChild(i);
-      s.appendChild(document.createTextNode(settings.labels[t]));
-      s.dataset.type = t;
-      lg.appendChild(s);
-    });
-
-    updateTemplatePreview();
-  }
-
-  function updateTemplatePreview() {
-    var sample = { pin: 12, index: 12, page: 3, type: 'THOUGHT', text: 'He seems familiar somehow…' };
-    var out = Exporters.applyTemplate(settings.template, sample, settings) || '(empty)';
-    $('tplPreview').textContent = out.split('\n')[0].slice(0, 200);
-    // refresh legend labels too
-    Array.prototype.forEach.call($('legend').children, function (s) {
-      var t = s.dataset.type;
-      s.lastChild.textContent = settings.labels[t];
     });
   }
 
@@ -235,10 +170,12 @@
       });
     }).then(function (w) {
       ocrWorker = w; ocrWorkerLang = settings.lang;
-      return w.setParameters({ tessedit_pageseg_mode: '3' }); // auto layout — finds text inside bordered boxes that sparse mode misses
+      return w.setParameters({
+        tessedit_pageseg_mode: '3',  // auto layout — finds text inside bordered boxes
+        user_defined_dpi: '300'      // stop DPI guessing on upscaled crops
+      });
     }).then(function () { return ocrWorker; });
   }
-  var workerProgress = 0;
 
   /* ---------------- file ingestion ---------------- */
 
@@ -267,7 +204,7 @@
     chain.then(function () {
       state.running = false;
       if (state.cancelFlag) { setStatus('Cancelled', false); toast('Processing cancelled.'); }
-      else { setStatus('Done — ' + state.entries.length + ' pins', false); toast('Finished: ' + state.entries.length + ' bubbles found.', 'success'); }
+      else { setStatus('Done — ' + state.entries.length + ' blocks', false); toast('Finished: ' + state.entries.length + ' text blocks.', 'success'); }
     }).catch(function (err) {
       console.error(err);
       state.running = false;
@@ -299,7 +236,6 @@
     var previewUrl = URL.createObjectURL(file);
     return decodeImage(file).then(function (src) {
       if (src.img) {
-        // draw the <img> once to a canvas we control
         var c = document.createElement('canvas');
         c.width = src.img.naturalWidth; c.height = src.img.naturalHeight;
         var ctx = c.getContext('2d');
@@ -380,8 +316,7 @@
       dctx.imageSmoothingEnabled = true;
       dctx.drawImage(source, 0, 0, dw, dh);
       var detImg = dctx.getImageData(0, 0, dw, dh);
-      var opts = Object.assign({ detectDark: settings.detectDark }, SENSITIVITY[settings.sensitivity] || SENSITIVITY.normal);
-      var t0 = performance.now();
+      var opts = Object.assign({ detectDark: true }, SENSITIVITY[settings.sensitivity] || SENSITIVITY.normal);
       var det = Bubbles.detectBubbles(detImg, opts);
       detImg = null;
       sheet.det = det;
@@ -394,12 +329,15 @@
         toast('Page ' + pageNum + ': no bubbles detected. Try higher sensitivity.');
       }
 
-      // build entries for detected bubbles
+      // build entries for detected bubbles — the tag is only a smart
+      // default (shout bursts → ::), the user refines it with buttons
       det.bubbles.forEach(function (b) {
         state.entries.push({
           id: state.nextId++, sheetId: sheet.id, page: pageNum,
-          pin: 0, // assigned later in reading order
-          type: b.type, confidence: b.confidence, dark: !!b.dark, manual: false,
+          num: 0,
+          tag: b.type === 'SHOUT' ? 'SCREAM' : 'NORMAL',
+          confidence: b.confidence, dark: !!b.dark,
+          manual: false, looseEntry: false,
           x: b.x, y: b.y, w: b.w, h: b.h, cx: b.cx, cy: b.cy,
           polygon: b.polygon, labelId: b.labelId,
           words: [], text: ''
@@ -413,16 +351,19 @@
       // ---- 3. assemble text per bubble from mapped words
       assembleText(sheet);
       // ---- 4. deep scan bubbles that ended up empty
-      if (settings.deepScan) return deepScan(sheet);
+      return deepScan(sheet);
     }).then(function () {
       if (state.cancelFlag) return;
-      // ---- 5. loose text (SFX / signs)
-      if (settings.includeLoose) collectLooseText(sheet);
-      // ---- 6. reading order + pins + render
-      renumberPins();
+      // ---- 5. loose text (OT / ST blocks)
+      if (settings.loose) collectLooseText(sheet);
+      // ---- 6. drop empty / garbage blocks (tiny whisper clouds…)
+      applyAutoHide(sheet);
+      // ---- 7. reading order + render
+      renumberBlocks();
       renderSheetContent(sheet);
       renderResults();
       updateStats();
+      updateOutput();
       sheet.source = null; // release the drawable
       setStatus('Page ' + pageNum + ' done', true, null);
     });
@@ -476,9 +417,20 @@
     try { if (/\p{L}/u.test('a')) return /\p{L}|\p{N}/u; } catch (e) {}
     return /[A-Za-z0-9\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
   })();
+  var WORDCH_RE = (function () {
+    try { if (/\p{L}/u.test('a')) return /[\p{L}\p{N}]/gu; } catch (e) {}
+    return /[A-Za-z0-9\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g;
+  })();
+
   // A "word" made only of brackets and symbols is almost always the
   // OCR engine reading a bubble border or artwork strokes — not text.
   function hasLetterOrDigit(t) { return LETTER_RE.test(t); }
+
+  // Number of letters/digits (any script) — the garbage meter.
+  function wordCharCount(t) {
+    var m = String(t == null ? '' : t).match(WORDCH_RE);
+    return m ? m.length : 0;
+  }
 
   // tesseract.js v5 nests words in blocks → paragraphs → lines → words;
   // older builds expose data.words directly. Handle both.
@@ -578,15 +530,16 @@
   }
 
   function assembleText(sheet) {
-    var entries = state.entries.filter(function (e) { return e.sheetId === sheet.id && !e.manual && e.type !== 'SFX'; });
+    var entries = state.entries.filter(function (e) {
+      return e.sheetId === sheet.id && !e.manual && !e.looseEntry;
+    });
     if (!entries.length) return;
-    var entryByIdx = entries; // parallel to det.bubbles
     (sheet.words || []).forEach(function (w) {
       var idx = wordBubbleIndex(sheet, w);
-      if (idx >= 0 && entryByIdx[idx]) entryByIdx[idx].words.push(w);
+      if (idx >= 0 && entries[idx]) entries[idx].words.push(w);
       else w.loose = true;
     });
-    entries.forEach(function (e) { e.text = wordsToText(e.words); });
+    entries.forEach(function (e) { e.text = cleanText(wordsToText(e.words)); });
   }
 
   // group words into lines (vertical overlap), sort each line,
@@ -618,6 +571,29 @@
     return lines.map(function (L) {
       return L.words.map(function (w) { return w.text; }).join(' ');
     }).join('\n').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  /* ---------------- text cleanup ---------------- */
+
+  // Normalise OCR output:
+  //  - strip glyphs Tesseract only produces when it is reading noise
+  //    (border fragments, artwork strokes)
+  //  - tidy whitespace
+  //  - fix the classic all-caps comic confusions 1→I and 0→O, but
+  //    only when the surrounding text is clearly letter-dominant so
+  //    real numbers ("3 PM", "10 YEARS") survive
+  function cleanText(t) {
+    t = String(t == null ? '' : t);
+    t = t.replace(/[{}\[\]|\\<>~`^¬«»▪◦●]/g, '');
+    t = t.replace(/[ \t]+/g, ' ');
+    t = t.replace(/ ?\n ?/g, '\n');
+    t = t.replace(/\n{2,}/g, '\n');
+    var latin = (t.match(/[A-Za-z]/g) || []).length;
+    if (latin >= 4) {
+      t = t.replace(/\b1\b/g, 'I');
+      t = t.replace(/\b0\b/g, 'O');
+    }
+    return t.trim();
   }
 
   /* ---------------- deep scan ---------------- */
@@ -654,18 +630,23 @@
   }
 
   function deepScan(sheet) {
-    var empties = state.entries.filter(function (e) {
-      return e.sheetId === sheet.id && !e.manual && !e.text;
+    // Re-OCR every detected bubble on a clean, border-masked, upscaled
+    // crop. The tile pass reads at native resolution and can miss faint
+    // or tinted areas of a bubble (verified: the top half of a tinted
+    // bubble went unread at 720 px, while the isolated 2× crop reads it
+    // at 93 % confidence). Keep whichever result has more text.
+    var targets = state.entries.filter(function (e) {
+      return e.sheetId === sheet.id && !e.manual && !e.looseEntry;
     });
-    if (!empties.length) return Promise.resolve();
+    if (!targets.length) return Promise.resolve();
     return getWorker().then(function (worker) {
       return worker.setParameters({ tessedit_pageseg_mode: '6' }).then(function () { return worker; });
     }).then(function (worker) {
       var chain = Promise.resolve();
-      empties.forEach(function (e, i) {
+      targets.forEach(function (e, i) {
         chain = chain.then(function () {
           if (state.cancelFlag) return;
-          setStatus('Page ' + sheet.page + ': deep scan ' + (i + 1) + '/' + empties.length + '…', true, i / empties.length);
+          setStatus('Page ' + sheet.page + ': deep scan ' + (i + 1) + '/' + targets.length + '…', true, i / targets.length);
           var pad = 10;
           var x = Math.max(0, Math.floor(e.x * sheet.width) - pad);
           var y = Math.max(0, Math.floor(e.y * sheet.height) - pad);
@@ -693,8 +674,8 @@
             ctx.globalCompositeOperation = 'source-over';
           }
           return worker.recognize(c, {}, { text: true }).then(function (res) {
-            var t = (res.data.text || '').replace(/\s+\n/g, '\n').trim();
-            if (t && hasLetterOrDigit(t)) e.text = t;
+            var t = cleanText((res.data.text || '').replace(/\s+\n/g, '\n'));
+            if (wordCharCount(t) > wordCharCount(e.text)) e.text = t;
             c.width = c.height = 1;
           });
         });
@@ -709,12 +690,17 @@
     });
   }
 
-  /* ---------------- loose text (SFX / signs) ---------------- */
+  /* ---------------- loose text (OT / ST) ---------------- */
 
   function collectLooseText(sheet) {
     var loose = (sheet.words || []).filter(function (w) { return w.loose; });
     if (!loose.length) return;
-    // cluster words by proximity into pseudo-entries
+    var bubbles = state.entries.filter(function (e) {
+      return e.sheetId === sheet.id && !e.manual && !e.looseEntry;
+    });
+    // "near a bubble" margin for the ST tag
+    var m = Math.max(sheet.width, sheet.height) * 0.09;
+    // cluster words by proximity into pseudo-blocks
     var clusters = [];
     loose.forEach(function (w) {
       var best = null, bestD = 1e9;
@@ -733,11 +719,17 @@
       }
     });
     clusters.forEach(function (c) {
-      var text = wordsToText(c.words);
-      if (!text || text.length < 2) return;
+      var text = cleanText(wordsToText(c.words));
+      if (wordCharCount(text) < 3) return; // noise cluster
+      var near = bubbles.some(function (b) {
+        var bx0 = b.x * sheet.width - m, by0 = b.y * sheet.height - m;
+        var bx1 = (b.x + b.w) * sheet.width + m, by1 = (b.y + b.h) * sheet.height + m;
+        return c.x0 < bx1 && c.x1 > bx0 && c.y0 < by1 && c.y1 > by0;
+      });
       state.entries.push({
-        id: state.nextId++, sheetId: sheet.id, page: sheet.page, pin: 0,
-        type: 'SFX', confidence: 0.5, dark: false, manual: false,
+        id: state.nextId++, sheetId: sheet.id, page: sheet.page, num: 0,
+        tag: near ? 'ST' : 'OT',
+        confidence: 0.5, dark: false, manual: false, looseEntry: true,
         x: c.x0 / sheet.width, y: c.y0 / sheet.height,
         w: (c.x1 - c.x0) / sheet.width, h: (c.y1 - c.y0) / sheet.height,
         cx: (c.x0 + c.x1) / 2 / sheet.width, cy: (c.y0 + c.y1) / 2 / sheet.height,
@@ -746,13 +738,28 @@
     });
   }
 
-  /* ---------------- reading order & pins ---------------- */
+  /* ---------------- garbage filtering ---------------- */
 
-  function renumberPins() {
-    var pin = 1;
+  // Empty whisper clouds and artwork fragments come back from OCR as
+  // 0–2 character junk ("널", "i", "ay"). Real dialogue never does.
+  function applyAutoHide(sheet) {
+    if (!settings.autoHide) return;
+    for (var i = state.entries.length - 1; i >= 0; i--) {
+      var e = state.entries[i];
+      if (e.sheetId !== sheet.id || e.manual) continue;
+      if (wordCharCount(e.text) < 3) {
+        state.entries.splice(i, 1);
+      }
+    }
+  }
+
+  /* ---------------- reading order & block numbers ---------------- */
+
+  function renumberBlocks() {
+    var num = 1;
     state.sheets.forEach(function (sheet) {
       var es = state.entries.filter(function (e) { return e.sheetId === sheet.id; });
-      // vertical bands: bubbles whose vertical ranges overlap form a band
+      // vertical bands: blocks whose vertical ranges overlap form a band
       var sorted = es.slice().sort(function (a, b) { return a.cy - b.cy; });
       var bands = [], cur = null;
       sorted.forEach(function (e) {
@@ -771,12 +778,12 @@
           return settings.dir === 'rtl' ? b.cx - a.cx : a.cx - b.cx;
         });
         band.items.forEach(function (e) {
-          e.pin = pin++;
-          updateEntryPinNumber(e);
+          e.num = num++;
+          updateEntryNum(e);
         });
       });
     });
-    $('pinCount').textContent = String(pin - 1);
+    $('blockCount').textContent = String(num - 1);
   }
 
   /* ---------------- UI: sheets & pins ---------------- */
@@ -814,24 +821,30 @@
     sheet.outlinesSvg = svg;
     sheet.pinsLayer = pins;
 
-    // manual pin placement
+    // manual block placement
     wrap.addEventListener('click', function (ev) {
       if (!wrap.classList.contains('adding')) return;
       var rect = wrap.getBoundingClientRect();
       var cx = (ev.clientX - rect.left) / rect.width;
       var cy = (ev.clientY - rect.top) / rect.height;
       if (cx < 0 || cx > 1 || cy < 0 || cy > 1) return;
+      var id = state.nextId++;
       state.entries.push({
-        id: state.nextId++, sheetId: sheet.id, page: sheet.page, pin: 0,
-        type: 'UNKNOWN', confidence: 1, dark: false, manual: true,
+        id: id, sheetId: sheet.id, page: sheet.page, num: 0,
+        tag: 'NORMAL', confidence: 1, dark: false,
+        manual: true, looseEntry: false,
         x: Math.max(0, cx - 0.05), y: Math.max(0, cy - 0.03),
         w: 0.1, h: 0.06, cx: cx, cy: cy, polygon: null, text: ''
       });
-      toggleAddPin(false);
-      renumberPins();
+      toggleAddBlock(false);
+      renumberBlocks();
       renderSheetContent(sheet);
       renderResults();
       updateStats();
+      updateOutput();
+      // focus the fresh card so the user can type straight away
+      var ta = document.querySelector('.entry[data-entry-id="' + id + '"] textarea');
+      if (ta) { ta.focus(); ta.scrollIntoView({ block: 'nearest' }); }
     });
   }
 
@@ -840,12 +853,13 @@
     // pins
     sheet.pinsLayer.innerHTML = '';
     entries.forEach(function (e) {
-      var p = el('button', 'pin ' + (TYPE_CSS[e.type] || 't-unknown'));
+      var tg = TAGS[e.tag] || TAGS.NORMAL;
+      var p = el('button', 'pin ' + tg.css);
       p.type = 'button';
       p.style.left = (e.cx * 100) + '%';
       p.style.top = (e.cy * 100) + '%';
-      p.appendChild(el('span', null, String(e.pin)));
-      p.title = '#' + e.pin + ' ' + settings.labels[e.type];
+      p.appendChild(el('span', null, String(e.num)));
+      p.title = '#' + e.num + ' ' + tg.name;
       p.dataset.entryId = String(e.id);
       p.addEventListener('click', function (ev) {
         ev.stopPropagation();
@@ -858,20 +872,21 @@
     sheet.outlinesSvg.innerHTML = '';
     entries.forEach(function (e) {
       if (!e.polygon || !e.polygon.length) return;
+      var tg = TAGS[e.tag] || TAGS.NORMAL;
       var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
       var pts = e.polygon.map(function (pt) {
         return (pt[0] * 1000).toFixed(1) + ',' + (pt[1] * 1000).toFixed(1);
       }).join(' ');
       poly.setAttribute('points', pts);
-      poly.setAttribute('stroke', TYPE_COLOR_HEX[e.type] || '#98a2b3');
+      poly.setAttribute('stroke', tg.color);
       poly.dataset.entryId = String(e.id);
       sheet.outlinesSvg.appendChild(poly);
     });
   }
 
-  function updateEntryPinNumber(e) {
-    if (e.pinEl && e.pinEl.firstChild) e.pinEl.firstChild.textContent = String(e.pin);
-    if (e.headPinEl) e.headPinEl.textContent = String(e.pin);
+  function updateEntryNum(e) {
+    if (e.pinEl && e.pinEl.firstChild) e.pinEl.firstChild.textContent = String(e.num);
+    if (e.numEl) e.numEl.textContent = String(e.num);
   }
 
   /* ---------------- UI: results list ---------------- */
@@ -879,54 +894,62 @@
   function renderResults() {
     var box = $('results');
     box.innerHTML = '';
-    var entries = state.entries.slice().sort(function (a, b) { return a.pin - b.pin; });
+    var entries = state.entries.slice().sort(function (a, b) { return a.num - b.num; });
     if (!entries.length) {
-      box.appendChild(el('p', 'dim padded', 'Detected bubbles will appear here, one pin per bubble.'));
+      box.appendChild(el('p', 'dim padded', 'Detected blocks appear here — one card per bubble or text group.'));
       return;
     }
     entries.forEach(function (e) {
-      var card = el('div', 'entry ' + (TYPE_CSS[e.type] || 't-unknown'));
+      var tg = TAGS[e.tag] || TAGS.NORMAL;
+      var card = el('div', 'entry ' + tg.css);
       card.dataset.entryId = String(e.id);
 
       var head = el('div', 'entry-head');
-      var pinBadge = el('span', 'entry-pin', String(e.pin));
-      var sel = document.createElement('select');
-      sel.className = 'entry-type';
-      APP_TYPES.forEach(function (t) {
-        var o = document.createElement('option');
-        o.value = t;
-        o.textContent = settings.labels[t] || t;
-        if (t === e.type) o.selected = true;
-        sel.appendChild(o);
+      var numBadge = el('span', 'entry-num', String(e.num));
+      e.numEl = numBadge;
+
+      var btns = el('div', 'tagbtns');
+      TAG_KEYS.forEach(function (k) {
+        var b = el('button', 'tb ' + TAGS[k].css + (e.tag === k ? ' active' : ''), TAGS[k].code);
+        b.type = 'button';
+        b.title = TAGS[k].name + ' — ' + TAGS[k].hint;
+        b.addEventListener('click', function () {
+          e.tag = k;
+          Array.prototype.forEach.call(btns.children, function (x) {
+            x.classList.toggle('active', x === b);
+          });
+          card.className = 'entry ' + TAGS[k].css;
+          renderSheetContent(findSheet(e.sheetId));
+          updateStats();
+          updateOutput();
+        });
+        btns.appendChild(b);
       });
-      sel.addEventListener('change', function () {
-        e.type = this.value;
-        e.manual = true;
-        card.className = 'entry ' + (TYPE_CSS[e.type] || 't-unknown');
-        if (e.pinEl) e.pinEl.className = 'pin ' + (TYPE_CSS[e.type] || 't-unknown');
-        renderSheetContent(findSheet(e.sheetId));
-        updateStats();
-      });
-      var conf = el('span', 'entry-conf', e.manual ? 'manual' : Math.round(e.confidence * 100) + '%');
+
       var del = el('button', 'entry-del', '✕');
       del.type = 'button';
-      del.title = 'Remove this pin';
+      del.title = 'Remove this block';
       del.addEventListener('click', function () { deleteEntry(e.id); });
 
-      head.appendChild(pinBadge); head.appendChild(sel); head.appendChild(conf); head.appendChild(del);
+      head.appendChild(numBadge);
+      head.appendChild(btns);
+      head.appendChild(del);
 
       var ta = document.createElement('textarea');
       ta.rows = Math.max(2, Math.min(8, (e.text || '').split('\n').length + 1));
       ta.value = e.text || '';
       ta.placeholder = '(no text detected — type here)';
-      ta.addEventListener('input', function () { e.text = this.value; });
+      ta.spellcheck = false;
+      ta.addEventListener('input', function () { e.text = this.value; updateOutput(); });
 
       var foot = el('div', 'entry-foot');
       foot.appendChild(el('span', null, 'page ' + e.page));
-      if (e.dark) foot.appendChild(el('span', 'flag', 'black bubble'));
-      if (e.manual && e.type === 'UNKNOWN') foot.appendChild(el('span', 'flag', 'manual pin'));
+      if (e.manual) foot.appendChild(el('span', null, 'manual'));
+      if (e.looseEntry) foot.appendChild(el('span', null, 'outside bubble'));
 
-      card.appendChild(head); card.appendChild(ta); card.appendChild(foot);
+      card.appendChild(head);
+      card.appendChild(ta);
+      card.appendChild(foot);
       card.addEventListener('mouseenter', function () {
         if (e.pinEl) e.pinEl.classList.add('active');
       });
@@ -934,7 +957,6 @@
         if (e.pinEl) e.pinEl.classList.remove('active');
       });
       box.appendChild(card);
-      e.headPinEl = pinBadge;
     });
   }
 
@@ -959,31 +981,43 @@
     state.entries.splice(idx, 1);
     var sheet = findSheet(e.sheetId);
     if (sheet) renderSheetContent(sheet);
-    renumberPins();
+    renumberBlocks();
     renderResults();
     updateStats();
+    updateOutput();
   }
 
   function updateStats() {
-    var counts = {};
-    state.entries.forEach(function (e) { counts[e.type] = (counts[e.type] || 0) + 1; });
-    var parts = [];
-    APP_TYPES.forEach(function (t) {
-      if (counts[t]) parts.push(counts[t] + ' ' + (settings.labels[t] || t).toLowerCase());
-    });
-    $('bubbleStats').textContent = parts.length
-      ? state.entries.length + ' bubbles — ' + parts.join(' · ')
+    var counts = { SCREAM: 0, NORMAL: 0, OT: 0, ST: 0 };
+    state.entries.forEach(function (e) { counts[e.tag] = (counts[e.tag] || 0) + 1; });
+    var parts = TAG_KEYS.filter(function (k) { return counts[k]; })
+      .map(function (k) { return counts[k] + ' ' + TAGS[k].code; });
+    $('bubbleStats').textContent = state.entries.length
+      ? state.entries.length + ' blocks — ' + parts.join(' · ')
       : '';
+    $('blockCount').textContent = String(state.entries.length);
   }
 
-  /* ---------------- add-pin mode ---------------- */
+  // live preview of the exported script
+  function updateOutput() {
+    var es = state.entries.slice().sort(function (a, b) { return a.num - b.num; });
+    var lines = [];
+    es.forEach(function (e) {
+      var t = Exporters.flatten(e.text);
+      if (!t) return;
+      lines.push((TAGS[e.tag] || TAGS.NORMAL).prefix + t);
+    });
+    $('outPreview').textContent = lines.length ? lines.join('\n') : '— nothing yet —';
+  }
 
-  var addingPin = false;
-  function toggleAddPin(force) {
-    addingPin = force != null ? force : !addingPin;
-    $('addPinBtn').classList.toggle('primary', addingPin);
-    state.sheets.forEach(function (s) { s.sheetEl.classList.toggle('adding', addingPin); });
-    if (addingPin) toast('Click anywhere on the preview to place a pin.');
+  /* ---------------- add-block mode ---------------- */
+
+  var addingBlock = false;
+  function toggleAddBlock(force) {
+    addingBlock = force != null ? force : !addingBlock;
+    $('addBlockBtn').classList.toggle('primary', addingBlock);
+    state.sheets.forEach(function (s) { s.sheetEl.classList.toggle('adding', addingBlock); });
+    if (addingBlock) toast('Click anywhere on the preview to add a block.');
   }
 
   /* ---------------- exports ---------------- */
@@ -992,12 +1026,7 @@
     return {
       fileName: state.fileName,
       entries: state.entries.map(function (e) {
-        return {
-          pin: e.pin, index: e.pin, page: e.page, type: e.type,
-          label: settings.labels[e.type], confidence: e.confidence,
-          dark: e.dark, manual: e.manual,
-          x: e.x, y: e.y, w: e.w, h: e.h, text: e.text
-        };
+        return { num: e.num, page: e.page, tag: e.tag, text: e.text };
       })
     };
   }
@@ -1010,44 +1039,29 @@
   function bindExports() {
     $('copyBtn').addEventListener('click', function () {
       if (!guardExport()) return;
-      Exporters.copyText(Exporters.toText(exportState(), settings).replace(/\n$/, '')).then(function (ok) {
-        toast(ok ? 'Copied to clipboard.' : 'Copy failed — try the .txt download.', ok ? 'success' : 'error');
+      Exporters.copyText(Exporters.toScript(exportState()).replace(/\n$/, '')).then(function (ok) {
+        toast(ok ? 'Script copied to clipboard.' : 'Copy failed — try the .txt download.', ok ? 'success' : 'error');
       });
     });
     $('dlTxtBtn').addEventListener('click', function () {
       if (!guardExport()) return;
-      Exporters.download(new Blob([Exporters.toText(exportState(), settings)], { type: 'text/plain;charset=utf-8' }),
-        Exporters.baseName(state.fileName) + '-ocr.txt');
-    });
-    $('dlJsonBtn').addEventListener('click', function () {
-      if (!guardExport()) return;
-      Exporters.download(new Blob([Exporters.toJson(exportState())], { type: 'application/json' }),
-        Exporters.baseName(state.fileName) + '-ocr.json');
-    });
-    $('dlMdBtn').addEventListener('click', function () {
-      if (!guardExport()) return;
-      Exporters.download(new Blob([Exporters.toMarkdown(exportState(), settings)], { type: 'text/markdown' }),
-        Exporters.baseName(state.fileName) + '-ocr.md');
-    });
-    $('dlCsvBtn').addEventListener('click', function () {
-      if (!guardExport()) return;
-      Exporters.download(new Blob([Exporters.toCsv(exportState(), settings)], { type: 'text/csv' }),
-        Exporters.baseName(state.fileName) + '-ocr.csv');
+      Exporters.download(new Blob([Exporters.toScript(exportState())], { type: 'text/plain;charset=utf-8' }),
+        Exporters.baseName(state.fileName) + '-script.txt');
     });
     $('dlDocxBtn').addEventListener('click', function () {
       if (!guardExport()) return;
       setStatus('Building Word document…', true, null);
       loadScript(CDN.docx).then(function () {
-        return Exporters.toDocxBlob(exportState(), settings, window.docx);
+        return Exporters.toDocxBlob(exportState(), window.docx);
       }).then(function (blob) {
         setStatus('Done', false);
-        Exporters.download(blob, Exporters.baseName(state.fileName) + '-ocr.docx');
+        Exporters.download(blob, Exporters.baseName(state.fileName) + '-script.docx');
         toast('Word document downloaded.', 'success');
       }).catch(function (err) {
         console.warn(err);
         // offline fallback: Word opens this HTML-flavoured .doc fine
-        Exporters.download(Exporters.toWordHtmlBlob(exportState(), settings),
-          Exporters.baseName(state.fileName) + '-ocr.doc');
+        Exporters.download(Exporters.toWordHtmlBlob(exportState()),
+          Exporters.baseName(state.fileName) + '-script.doc');
         setStatus('Done', false);
         toast('DOCX library unavailable — saved a Word-compatible .doc instead.');
       });
@@ -1059,17 +1073,34 @@
   function clearAll() {
     if (state.running) { toast('Cancel processing first.'); return; }
     state.sheets.forEach(function (s) { URL.revokeObjectURL(s.previewUrl); });
-    state.sheets = []; state.entries = []; state.nextPin = 1; state.fileName = '';
+    state.sheets = []; state.entries = []; state.fileName = '';
     if (ocrWorker) { ocrWorker.terminate(); ocrWorker = null; ocrWorkerLang = null; }
     $('sheets').innerHTML = '';
     $('emptyState').classList.remove('hidden');
     renderResults();
     updateStats();
-    $('pinCount').textContent = '0';
+    updateOutput();
     setStatus('Ready', false);
   }
 
   /* ---------------- init ---------------- */
+
+  // Optional deep-link: index.html?src=/path/to/image.jpg loads and
+  // processes that image straight away (same-origin or CORS-enabled).
+  function loadFromQuery() {
+    var m = location.search.match(/[?&]src=([^&]+)/);
+    if (!m) return;
+    var url = decodeURIComponent(m[1]);
+    fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      var name = url.split('/').pop().replace(/\?.*$/, '') || 'image';
+      handleFiles([new File([blob], name, { type: blob.type || 'image/jpeg' })]);
+    }).catch(function (err) {
+      toast('Could not load ?src image: ' + err.message, 'error');
+    });
+  }
 
   function init() {
     bindSettingsUI();
@@ -1100,18 +1131,23 @@
     prev.addEventListener('drop', function (ev) {
       if (ev.dataTransfer && ev.dataTransfer.files.length) handleFiles(ev.dataTransfer.files);
     });
+    // …and pasting a screenshot straight into the page
+    document.addEventListener('paste', function (ev) {
+      if (ev.clipboardData && ev.clipboardData.files.length) handleFiles(ev.clipboardData.files);
+    });
 
     $('cancelBtn').addEventListener('click', function () { state.cancelFlag = true; });
     $('clearBtn').addEventListener('click', clearAll);
-    $('addPinBtn').addEventListener('click', function () { toggleAddPin(); });
+    $('addBlockBtn').addEventListener('click', function () { toggleAddBlock(); });
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') {
         if (state.running) state.cancelFlag = true;
-        if (addingPin) toggleAddPin(false);
+        if (addingBlock) toggleAddBlock(false);
       }
     });
 
     setStatus('Ready', false);
+    loadFromQuery();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
