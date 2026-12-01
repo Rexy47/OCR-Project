@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Manhwa OCR — Webtoon Bubble Reader</title>
-  <meta name="description" content="Browser-based OCR for manhwa &amp; webtoons: detects speech, thought, shout, whisper and narration bubbles, pins every text, and exports to TXT, JSON, Markdown, CSV and Word.">
-  <meta name="theme-color" content="#101319">
+  <title>Manhwa OCR Studio</title>
+  <meta name="description" content="Browser-based OCR for manhwa and webtoons: detects every speech bubble, reads the text and exports a clean TAG:TEXT script (:: scream, &quot;&quot; normal, OT outer text, ST side text).">
+  <meta name="theme-color" content="#3b6ef6">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/style.css">
@@ -14,16 +14,16 @@
   <header class="topbar">
     <div class="brand">
       <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-        <ellipse cx="15" cy="13" rx="12" ry="9" fill="var(--c-speech)" opacity=".9"/>
-        <path d="M10 20 L7 27 L14 21.5 Z" fill="var(--c-speech)"/>
-        <circle cx="27" cy="21.5" r="2.4" fill="var(--c-thought)"/>
-        <circle cx="30" cy="27" r="1.4" fill="var(--c-thought)"/>
+        <ellipse cx="15" cy="13" rx="12" ry="9" fill="#4da3ff"/>
+        <path d="M10 20 L7 27 L14 21.5 Z" fill="#4da3ff"/>
+        <circle cx="27" cy="21.5" r="2.4" fill="#b07cff"/>
+        <circle cx="30" cy="27" r="1.4" fill="#b07cff"/>
         <rect x="11" y="9.4" width="8.6" height="1.9" rx=".95" fill="#0b0d12"/>
         <rect x="12.4" y="13.2" width="5.8" height="1.9" rx=".95" fill="#0b0d12"/>
       </svg>
       <div>
-        <h1>Manhwa&nbsp;OCR</h1>
-        <span class="tagline">webtoon bubble reader</span>
+        <h1>Manhwa OCR <span class="studio">Studio</span></h1>
+        <span class="tagline">webtoon &rarr; TAG:TEXT script</span>
       </div>
     </div>
     <div class="top-status">
@@ -35,14 +35,13 @@
   </header>
 
   <main class="layout">
-    <!-- ============ LEFT: controls ============ -->
-    <aside class="panel side left">
+    <!-- ============ LEFT: upload, settings, tag help ============ -->
+    <aside class="side left">
       <section class="card">
-        <h2><span class="step">1</span> Upload</h2>
+        <h2>Upload</h2>
         <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload images or PDF">
-          <svg viewBox="0 0 24 24" class="dz-icon" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <p class="dz-title">Drop images or PDFs</p>
-          <p class="dz-hint">JPG · PNG · WebP · GIF · BMP · AVIF · PDF</p>
+          <p class="dz-title">Drop image or PDF</p>
+          <p class="dz-hint">JPG &middot; PNG &middot; WebP &middot; GIF &middot; BMP &middot; AVIF &middot; PDF</p>
           <p class="dz-hint dim">handles strips up to 20,000&nbsp;px tall</p>
           <button id="browseBtn" class="btn primary" type="button">Browse files</button>
           <input id="fileInput" type="file" accept="image/*,.pdf" multiple hidden>
@@ -50,7 +49,7 @@
       </section>
 
       <section class="card">
-        <h2><span class="step">2</span> Settings</h2>
+        <h2>Settings</h2>
         <div class="field">
           <label for="langSel">OCR language</label>
           <select id="langSel">
@@ -66,29 +65,25 @@
         <div class="field">
           <label for="dirSel">Reading direction</label>
           <select id="dirSel">
-            <option value="ltr">Left → right (manhwa / webtoon)</option>
-            <option value="rtl">Right → left (manga)</option>
+            <option value="ltr">Left &rarr; right (manhwa / webtoon)</option>
+            <option value="rtl">Right &larr; left (manga)</option>
           </select>
         </div>
         <div class="field">
           <label for="sensSel">Detection sensitivity</label>
           <select id="sensSel">
-            <option value="low">Low — only clear bubbles</option>
+            <option value="low">Low &mdash; only clear bubbles</option>
             <option value="normal" selected>Normal</option>
-            <option value="high">High — catches faint / tinted bubbles</option>
+            <option value="high">High &mdash; catches faint / tinted bubbles</option>
           </select>
         </div>
         <label class="switch">
-          <input type="checkbox" id="deepScanChk" checked>
-          <span>Deep scan — re-OCR bubbles with no text found</span>
+          <input type="checkbox" id="looseChk" checked>
+          <span>Capture text outside bubbles (OT / ST)</span>
         </label>
         <label class="switch">
-          <input type="checkbox" id="darkChk" checked>
-          <span>Detect black bubbles (villain style)</span>
-        </label>
-        <label class="switch">
-          <input type="checkbox" id="looseChk">
-          <span>Include loose text outside bubbles (SFX, signs)</span>
+          <input type="checkbox" id="autoHideChk" checked>
+          <span>Hide empty &amp; garbage blocks</span>
         </label>
         <label class="switch">
           <input type="checkbox" id="outlinesChk" checked>
@@ -97,67 +92,54 @@
       </section>
 
       <section class="card">
-        <h2><span class="step">3</span> Output format &amp; export</h2>
-        <div class="field">
-          <label for="templateInput">Text template <span class="dim">(used for TXT &amp; clipboard)</span></label>
-          <textarea id="templateInput" rows="2" spellcheck="false"></textarea>
-          <div class="tokens" id="tokenChips">
-            <button type="button" data-token="{pin}">{pin}</button>
-            <button type="button" data-token="{label}">{label}</button>
-            <button type="button" data-token="{type}">{type}</button>
-            <button type="button" data-token="{text}">{text}</button>
-            <button type="button" data-token="{page}">{page}</button>
-            <button type="button" data-token="{index}">{index}</button>
-            <button type="button" data-token="{newline}">{newline}</button>
-          </div>
-          <p class="tpl-preview" id="tplPreview"></p>
-        </div>
-        <fieldset class="labels">
-          <legend>Bubble labels</legend>
-          <div class="labels-grid" id="labelsGrid"></div>
-        </fieldset>
-        <div class="export-buttons">
-          <button id="copyBtn" class="btn primary" type="button">Copy text</button>
-          <button id="dlTxtBtn" class="btn" type="button">.txt</button>
-          <button id="dlDocxBtn" class="btn" type="button">.docx</button>
-          <button id="dlJsonBtn" class="btn" type="button">.json</button>
-          <button id="dlMdBtn" class="btn" type="button">.md</button>
-          <button id="dlCsvBtn" class="btn" type="button">.csv</button>
-        </div>
+        <h2>Tags</h2>
+        <ul class="tag-legend">
+          <li><b class="tg g-scream">::</b><div><b>Scream</b><span>jagged / spiky bubble</span></div></li>
+          <li><b class="tg g-normal">""</b><div><b>Normal</b><span>regular bubble text</span></div></li>
+          <li><b class="tg g-ot">OT</b><div><b>Outer text</b><span>floating text, no bubble</span></div></li>
+          <li><b class="tg g-st">ST</b><div><b>Side text</b><span>no bubble, beside one</span></div></li>
+        </ul>
+        <p class="hint">Every block gets a row of tag buttons. Click one to set the tag, edit the text if the OCR slipped, then copy the script.</p>
       </section>
     </aside>
 
     <!-- ============ CENTER: preview ============ -->
-    <section class="panel center">
+    <section class="center">
       <div class="preview-toolbar">
         <span id="bubbleStats" class="stats"></span>
         <div class="spacer"></div>
-        <button id="addPinBtn" class="btn ghost small" type="button" title="Click the preview to place a pin">＋ Add pin</button>
+        <button id="addBlockBtn" class="btn ghost small" type="button" title="Click the preview to add a block">+ Add block</button>
         <button id="clearBtn" class="btn ghost small" type="button">Clear all</button>
       </div>
       <div class="preview-scroll" id="previewScroll">
         <div class="empty-state" id="emptyState">
-          <div class="big-emoji">🗨️</div>
           <h3>Nothing loaded yet</h3>
           <ol>
-            <li>Upload a webtoon image or PDF on the left</li>
-            <li>The app finds every bubble and pins it</li>
-            <li>Check, edit and export the text in your format</li>
+            <li>Upload a webtoon image or PDF</li>
+            <li>Check each block &mdash; set its tag, fix the text</li>
+            <li>Copy the TAG:TEXT script</li>
           </ol>
-          <p class="dim">Everything runs in your browser — files never leave your device.</p>
+          <p class="dim">Everything runs in your browser &mdash; files never leave your device.</p>
         </div>
         <div id="sheets" class="sheets"></div>
       </div>
     </section>
 
-    <!-- ============ RIGHT: results ============ -->
-    <aside class="panel side right">
+    <!-- ============ RIGHT: blocks + output ============ -->
+    <aside class="side right">
       <div class="results-head">
-        <h2>Pins <span id="pinCount" class="count-pill">0</span></h2>
-        <div class="legend" id="legend"></div>
+        <h2>Blocks <span id="blockCount" class="count-pill">0</span></h2>
       </div>
       <div class="results-scroll" id="results">
-        <p class="dim padded" id="resultsEmpty">Detected bubbles will appear here, one pin per bubble.</p>
+        <p class="dim padded" id="resultsEmpty">Detected blocks appear here &mdash; one card per bubble or text group.</p>
+      </div>
+      <div class="results-foot">
+        <pre id="outPreview" class="out-preview">&mdash; nothing yet &mdash;</pre>
+        <div class="export-buttons">
+          <button id="copyBtn" class="btn primary" type="button">Copy script</button>
+          <button id="dlTxtBtn" class="btn" type="button">.txt</button>
+          <button id="dlDocxBtn" class="btn" type="button">.docx</button>
+        </div>
       </div>
     </aside>
   </main>
