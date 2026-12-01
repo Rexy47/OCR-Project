@@ -17,8 +17,8 @@
  *   5. Rule-based classification (one of exactly five container
  *      types — every detected bubble gets a usable tag):
  *      NARRATION  – rectangular caption box                → []
- *      SYSTEM     – dark rectangular panel (phone/system)  → {}
- *      SPEECH     – smooth ellipse / any regular bubble    → ""
+ *      SYSTEM     – dark rectangular panel (phone/system)  → “”
+ *      SPEECH     – smooth ellipse / any regular bubble    → “”
  *      THOUGHT    – scalloped cloud, often with trail dots → ()
  *      SHOUT      – spiky burst (many sharp outline turns) → ::
  *      plus a `linkedTo` hint on bubbles that overlap the

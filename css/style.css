@@ -1,24 +1,34 @@
 /* ============================================================
  * Manhwa OCR Studio — style.css
- * Light, simple, one accent. Layout: sidebar / preview / blocks.
+ * Flat, one accent, CSS-variable tag colors.
+ * Layout: sidebar (upload / settings / tags) · preview · blocks.
  * ============================================================ */
 
 :root {
-  --bg: #f4f6f9;
-  --card: #ffffff;
-  --line: #e4e8ee;
-  --ink: #1c2430;
+  --bg: #f5f6f8;
+  --card: #fff;
+  --line: #e5e8ed;
+  --ink: #1d2530;
   --muted: #68738a;
   --accent: #3b6ef6;
-  --accent-soft: #eef3fe;
+  --accent-soft: #eef2fe;
   --danger: #d64550;
-  --scream: #ff5c6c;
-  --normal: #4da3ff;
-  --ot: #ff9f5c;
-  --st: #b07cff;
   --radius: 10px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .05);
+
+  /* tag colors — one --tc per tag class */
+  --scream: #ff5c6c;  --normal: #4da3ff;  --thought: #2bb3a3;
+  --narration: #9aa7bd;  --connect: #b07cff;
+  --ot: #ff9f5c;  --st: #d946ef;
 }
+
+/* every tag class just sets its color variable */
+.g-normal    { --tc: var(--normal); }
+.g-thought   { --tc: var(--thought); }
+.g-scream    { --tc: var(--scream); }
+.g-narration { --tc: var(--narration); }
+.g-connect   { --tc: var(--connect); }
+.g-ot        { --tc: var(--ot); }
+.g-st        { --tc: var(--st); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -41,7 +51,7 @@ body {
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .logo { width: 30px; height: 30px; flex: none; }
-.brand h1 { font-size: 16px; margin: 0; letter-spacing: -.01em; }
+.brand h1 { font-size: 16px; margin: 0; }
 .brand .studio { color: var(--accent); }
 .tagline { font-size: 11.5px; color: var(--muted); }
 .top-status { margin-left: auto; display: flex; align-items: center; gap: 10px; }
@@ -58,12 +68,9 @@ body {
   width: 110px; height: 6px; border-radius: 4px;
   background: var(--line); overflow: hidden;
 }
-.progress > div {
-  height: 100%; width: 0;
-  background: var(--accent); transition: width .2s;
-}
+.progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 
-/* ---------------- buttons ---------------- */
+/* ---------------- buttons & inputs ---------------- */
 
 .btn {
   font: inherit; font-weight: 600; font-size: 13px;
@@ -71,9 +78,8 @@ body {
   border: 1px solid var(--line);
   background: var(--card); color: var(--ink);
   cursor: pointer; text-decoration: none; display: inline-block;
-  transition: background .12s, border-color .12s;
 }
-.btn:hover { background: #f3f6fb; border-color: #cfd6e0; }
+.btn:hover { background: #f3f6fb; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { background: #2f5cd8; }
 .btn.ghost { background: transparent; }
@@ -81,11 +87,22 @@ body {
 .btn.danger { color: var(--danger); }
 .btn.small { padding: 4px 10px; font-size: 12px; }
 
+input[type="text"], select, textarea {
+  font: inherit; font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink);
+}
+input[type="text"]:focus, select:focus, textarea:focus, .dropzone:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
 /* ---------------- layout ---------------- */
 
 .layout {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr) 348px;
+  grid-template-columns: 288px minmax(0, 1fr) 360px;
   gap: 14px;
   padding: 14px;
   height: calc(100vh - 55px);
@@ -99,7 +116,6 @@ body {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 14px;
-  box-shadow: var(--shadow);
 }
 .card h2 {
   font-size: 11px; margin: 0 0 10px;
@@ -110,19 +126,7 @@ body {
 /* ---------------- forms ---------------- */
 
 .field { margin-bottom: 10px; }
-.field:last-of-type { margin-bottom: 14px; }
 .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
-select, textarea {
-  width: 100%; font: inherit; font-size: 13px;
-  padding: 6px 8px;
-  border: 1px solid var(--line); border-radius: 8px;
-  background: var(--card); color: var(--ink);
-}
-select:focus, textarea:focus, .dropzone:focus-visible {
-  outline: 2px solid var(--accent-soft);
-  border-color: var(--accent);
-}
-
 .switch {
   display: flex; align-items: flex-start; gap: 8px;
   font-size: 12.5px; margin: 9px 0; cursor: pointer;
@@ -134,7 +138,6 @@ select:focus, textarea:focus, .dropzone:focus-visible {
 .dropzone {
   border: 1.5px dashed #c4ccd8; border-radius: var(--radius);
   padding: 18px 12px; text-align: center; cursor: pointer;
-  transition: border-color .12s, background .12s;
 }
 .dropzone:hover, .dropzone.drag, .dropzone:focus-visible {
   border-color: var(--accent); background: var(--accent-soft);
@@ -143,25 +146,27 @@ select:focus, textarea:focus, .dropzone:focus-visible {
 .dz-hint { font-size: 11.5px; color: var(--muted); margin: 0 0 4px; }
 .dz-hint.dim { margin-bottom: 10px; }
 
-/* ---------------- tag legend ---------------- */
+/* ---------------- tag format editor ---------------- */
 
-.tag-legend { list-style: none; margin: 0; padding: 0; }
-.tag-legend li {
-  display: flex; align-items: center; gap: 10px;
-  padding: 6px 0; border-bottom: 1px solid #f0f2f6;
+.tag-editor { display: flex; flex-direction: column; }
+.trow {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid #f1f3f6;
 }
-.tag-legend li:last-child { border-bottom: 0; }
-.tag-legend div b { display: block; font-size: 12.5px; }
-.tag-legend div span { font-size: 11.5px; color: var(--muted); }
-.tg {
-  flex: none; min-width: 38px; text-align: center;
-  font-size: 12px; padding: 4px 6px; border-radius: 6px;
-  color: #fff; font-weight: 700;
+.trow:last-child { border-bottom: 0; }
+.tswatch {
+  flex: none; width: 12px; height: 12px; border-radius: 4px;
+  background: var(--tc);
 }
-.g-scream { background: var(--scream); }
-.g-normal { background: var(--normal); }
-.g-ot { background: var(--ot); }
-.g-st { background: var(--st); }
+.tsym {
+  flex: none; width: 64px; text-align: center;
+  font-weight: 700; font-size: 12.5px;
+  padding: 3px 4px;
+}
+.tinfo { min-width: 0; }
+.tinfo b { display: block; font-size: 12px; }
+.tinfo span { display: block; font-size: 11px; color: var(--muted); }
 .hint { font-size: 11.5px; color: var(--muted); margin: 10px 0 0; }
 
 /* ---------------- center: preview ---------------- */
@@ -171,7 +176,6 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow: hidden;
 }
 .preview-toolbar {
@@ -181,15 +185,7 @@ select:focus, textarea:focus, .dropzone:focus-visible {
 .stats { font-size: 12.5px; color: var(--muted); }
 .spacer { flex: 1; }
 
-.preview-scroll {
-  flex: 1; overflow: auto; position: relative;
-  background:
-    linear-gradient(45deg, #eceff4 25%, transparent 25%, transparent 75%, #eceff4 75%),
-    linear-gradient(45deg, #eceff4 25%, transparent 25%, transparent 75%, #eceff4 75%);
-    background-size: 24px 24px;
-    background-position: 0 0, 12px 12px;
-    background-color: #f7f8fa;
-}
+.preview-scroll { flex: 1; overflow: auto; position: relative; background: #f8f9fb; }
 
 .empty-state {
   max-width: 380px; margin: 8% auto; text-align: center;
@@ -197,14 +193,11 @@ select:focus, textarea:focus, .dropzone:focus-visible {
 }
 .empty-state h3 { color: var(--ink); margin: 0 0 8px; }
 .empty-state ol { text-align: left; display: inline-block; margin: 0 auto 12px; padding-left: 20px; }
-.empty-state li { margin: 3px 0; }
 
 .sheets { padding: 12px; }
 .sheet { position: relative; display: inline-block; max-width: 100%; }
 .sheet.adding { cursor: crosshair; }
-.sheet-label {
-  margin: 0 0 6px; font-size: 12px; color: var(--muted);
-}
+.sheet-label { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .sheet-label span { margin-left: 8px; opacity: .8; }
 .sheet img { display: block; max-width: 100%; user-select: none; -webkit-user-drag: none; }
 
@@ -212,34 +205,25 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
-.outlines polygon {
-  fill: rgba(77, 163, 255, .05);
-  stroke-width: 0.4%;
-}
+.outlines polygon { fill: rgba(77, 163, 255, .05); stroke-width: 0.4%; }
 .pins-layer { position: absolute; inset: 0; }
 
 .pin {
   --c: #98a2b3;
   position: absolute; transform: translate(-50%, -50%);
   width: 22px; height: 22px; border-radius: 50%;
-  background: var(--c); color: #fff;
+  background: var(--tc, #98a2b3); color: #fff;
   border: 2px solid #fff;
   box-shadow: 0 1px 4px rgba(16, 24, 40, .4);
   font: 700 11px/18px system-ui, sans-serif;
   text-align: center; cursor: pointer; padding: 0;
 }
 .pin:hover, .pin.active { transform: translate(-50%, -50%) scale(1.25); z-index: 2; }
-.pin.g-scream { --c: var(--scream); }
-.pin.g-normal { --c: var(--normal); }
-.pin.g-ot { --c: var(--ot); }
-.pin.g-st { --c: var(--st); }
 
 /* ---------------- right: blocks ---------------- */
 
 .side.right { overflow: hidden; }
-.results-head {
-  padding: 10px 14px 8px;
-}
+.results-head { padding: 10px 14px 8px; }
 .results-head h2 {
   font-size: 12px; margin: 0;
   text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
@@ -260,15 +244,14 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   border-radius: 8px;
   padding: 8px 10px;
   margin-bottom: 8px;
-  transition: box-shadow .12s;
 }
+.entry.custom { border-style: dashed; }
 .entry.flash { box-shadow: 0 0 0 3px var(--accent-soft); }
-.entry.g-scream { --tc: var(--scream); }
-.entry.g-normal { --tc: var(--normal); }
-.entry.g-ot { --tc: var(--ot); }
-.entry.g-st { --tc: var(--st); }
 
-.entry-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.entry-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 6px; flex-wrap: wrap;
+}
 .entry-num {
   flex: none;
   font-size: 11px; font-weight: 700; color: var(--muted);
@@ -281,13 +264,19 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   padding: 3px 8px; border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--card); color: var(--muted);
-  cursor: pointer; transition: all .1s;
+  cursor: pointer;
 }
-.tagbtns .tb:hover { border-color: var(--tc2, #c4ccd8); color: var(--ink); }
-.tagbtns .tb.g-scream.active { background: var(--scream); border-color: var(--scream); color: #fff; }
-.tagbtns .tb.g-normal.active { background: var(--normal); border-color: var(--normal); color: #fff; }
-.tagbtns .tb.g-ot.active { background: var(--ot); border-color: var(--ot); color: #fff; }
-.tagbtns .tb.g-st.active { background: var(--st); border-color: var(--st); color: #fff; }
+.tagbtns .tb:hover { border-color: var(--tc); color: var(--tc); }
+.tagbtns .tb.active {
+  background: var(--tc); border-color: var(--tc); color: #fff;
+}
+
+.sym-input {
+  flex: none; width: 70px;
+  font-size: 12px; font-weight: 600;
+  padding: 3px 6px; text-align: center;
+  color: var(--tc);
+}
 
 .entry-del {
   margin-left: auto; flex: none;
@@ -298,6 +287,7 @@ select:focus, textarea:focus, .dropzone:focus-visible {
 .entry-del:hover { background: #fdeeee; color: var(--danger); }
 
 .entry textarea {
+  width: 100%;
   resize: vertical; min-height: 44px;
   font-size: 13px; line-height: 1.45;
 }
@@ -318,7 +308,7 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
-  max-height: 110px; overflow: auto;
+  max-height: 130px; overflow: auto;
   white-space: pre-wrap; word-break: break-word;
   color: #33404f;
 }
@@ -347,28 +337,22 @@ select:focus, textarea:focus, .dropzone:focus-visible {
   to { opacity: 1; transform: none; }
 }
 
-/* ---------------- scrollbars ---------------- */
+/* ---------------- scrollbars & responsive ---------------- */
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb {
   background: #c9d1dc; border-radius: 6px;
   border: 2px solid transparent; background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover { background-color: #aeb8c6; }
 ::-webkit-scrollbar-track { background: transparent; }
-
-/* ---------------- responsive ---------------- */
 
 @media (max-width: 1180px) {
   .layout {
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 248px minmax(0, 1fr);
     grid-template-rows: minmax(420px, 1fr) auto;
     height: auto;
   }
-  .side.right {
-    grid-column: 1 / -1;
-    max-height: 70vh;
-  }
+  .side.right { grid-column: 1 / -1; max-height: 70vh; }
 }
 @media (max-width: 800px) {
   .layout { grid-template-columns: 1fr; padding: 10px; }
