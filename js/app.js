@@ -15,8 +15,8 @@
  *      filtering (empty regions, 1-2 char fragments)
  *   6. reading order + block numbering + UI
  * Output: MARKER:TEXT, one line per block with Page N headers —
- *   “”:dialogue  ():thought  ::scream  []:narration  //:connector
- *   OT:outer  ST:side    (phone / system text = normal dialogue “”)
+ *   "":dialogue  ():thought  ::scream  []:narration  //:connector
+ *   OT:outer  ST:side    (phone / system text = normal dialogue "")
  * Every marker is user-editable (Tag format card); each block can
  * also carry its own custom marker. All libraries load on demand.
  * ============================================================ */
@@ -25,12 +25,56 @@
 
   /* ---------------- constants ---------------- */
 
+  // CDN mirrors. jsDelivr is blocked or unreliable on some networks
+  // (several Indonesian ISPs among them), so every library carries a
+  // fallback mirror list — loadScript() walks it until one loads, and
+  // the OCR worker tries the same mirrors before giving up. Versions
+  // are pinned so script / worker / wasm core / traineddata match.
+  var TESS_VERSION = '5.1.1';
+  var CORE_VERSION = '5.1.1';
+  var PDFJS_VERSION = '3.11.174';
   var CDN = {
-    tesseract: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
-    pdfjs: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
-    pdfjsWorker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
-    docx: 'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js'
+    tesseract: [
+      'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VERSION + '/dist/tesseract.min.js',
+      'https://unpkg.com/tesseract.js@' + TESS_VERSION + '/dist/tesseract.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/' + TESS_VERSION + '/tesseract.min.js'
+    ],
+    pdfjs: [
+      'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VERSION + '/build/pdf.min.js',
+      'https://unpkg.com/pdfjs-dist@' + PDFJS_VERSION + '/build/pdf.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VERSION + '/pdf.min.js'
+    ],
+    pdfjsWorker: [
+      'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VERSION + '/build/pdf.worker.min.js',
+      'https://unpkg.com/pdfjs-dist@' + PDFJS_VERSION + '/build/pdf.worker.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VERSION + '/pdf.worker.min.js'
+    ],
+    docx: [
+      'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js',
+      'https://unpkg.com/docx@8.5.0/build/index.umd.js'
+    ]
   };
+
+  // Explicit path sets for the OCR worker itself: tesseract.js fetches
+  // worker.min.js, the wasm core and the traineddata files on its own,
+  // so each attempt gets a matching mirror of all three.
+  var OCR_MIRRORS = [
+    {
+      workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VERSION + '/dist/worker.min.js',
+      corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@' + CORE_VERSION,
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0'
+    },
+    {
+      workerPath: 'https://unpkg.com/tesseract.js@' + TESS_VERSION + '/dist/worker.min.js',
+      corePath: 'https://unpkg.com/tesseract.js-core@' + CORE_VERSION,
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0'
+    },
+    {
+      workerPath: 'https://unpkg.com/tesseract.js@' + TESS_VERSION + '/dist/worker.min.js',
+      corePath: 'https://unpkg.com/tesseract.js-core@' + CORE_VERSION,
+      langPath: 'https://cdn.jsdelivr.net/gh/naptha/tessdata@gh-pages/4.0.0'
+    }
+  ];
   var MAX_DET_PIXELS = 8e6;   // detection resolution cap
   var TILE_HEIGHT = 1400;     // OCR tile height (native px)
   var TILE_OVERLAP = 130;
@@ -38,17 +82,17 @@
 
   // The seven script tags. `sym` is the EDITABLE marker — what the
   // user sees on buttons and what lands in front of the text:
-  //   “”:dialogue   ():thought   ::scream   []:narration
+  //   "":dialogue   ():thought   ::scream   []:narration
   //   //:connector  OT:outer     ST:side
-  // Phone / system panels are normal dialogue → “”. A symbol that
+  // Phone / system panels are normal dialogue → "". A symbol that
   // already ends with ":" is used verbatim ("::" stays exactly two
   // colons); any other symbol gets ":" appended.
   var DEFAULT_TAG_SYMS = {
-    NORMAL: '“”', THOUGHT: '()', SCREAM: '::', NARRATION: '[]',
+    NORMAL: '""', THOUGHT: '()', SCREAM: '::', NARRATION: '[]',
     CONNECT: '//', OT: 'OT', ST: 'ST'
   };
   var TAGS = {
-    NORMAL:    { sym: '“”', name: 'Dialogue',    hint: 'speech bubble · phone / system text',     css: 'g-normal',    color: '#4da3ff' },
+    NORMAL:    { sym: '""', name: 'Dialogue',    hint: 'speech bubble · phone / system text',     css: 'g-normal',    color: '#4da3ff' },
     THOUGHT:   { sym: '()', name: 'Thought',     hint: 'thinking / cloud bubble',                css: 'g-thought',   color: '#2bb3a3' },
     SCREAM:    { sym: '::', name: 'Scream',      hint: 'jagged / spiky bubble',                  css: 'g-scream',    color: '#ff5c6c' },
     NARRATION: { sym: '[]', name: 'Narration',   hint: 'rectangular caption box',                css: 'g-narration', color: '#9aa7bd' },
@@ -67,7 +111,7 @@
 
   // Resolve the output prefix for a symbol: symbols ending in ":"
   // pass through ("::" → "::"), everything else gains one ("OT" →
-  // "OT:", "“”" → "“”:"). A block may override the tag symbol with
+  // "OT:", '""' → '"":'). A block may override the tag symbol with
   // its own custom marker via e.customSym.
   function prefixForSym(sym) {
     sym = String(sym == null ? '' : sym).trim();
@@ -233,19 +277,47 @@
   /* ---------------- script loading ---------------- */
 
   var loadedScripts = {};
-  function loadScript(url) {
-    if (loadedScripts[url]) return loadedScripts[url];
-    loadedScripts[url] = new Promise(function (resolve, reject) {
-      var s = document.createElement('script');
-      s.src = url;
-      s.onload = resolve;
-      s.onerror = function () { reject(new Error('Failed to load ' + url)); };
-      document.head.appendChild(s);
+  // Load a script from the first URL that works. `urls` may be a
+  // single URL or a mirror list; resolves with the URL that loaded so
+  // callers can pick matching resources (pdf.js worker, …).
+  function loadScript(urls) {
+    if (typeof urls === 'string') urls = [urls];
+    var key = urls.join('|');
+    if (loadedScripts[key]) return loadedScripts[key];
+    loadedScripts[key] = urls.reduce(function (chain, url) {
+      return chain.catch(function () {
+        return new Promise(function (resolve, reject) {
+          var s = document.createElement('script');
+          s.src = url;
+          s.onload = function () { resolve(url); };
+          s.onerror = function () {
+            s.remove();
+            reject(new Error('Failed to load ' + url));
+          };
+          document.head.appendChild(s);
+        });
+      });
+    }, Promise.reject()).catch(function () {
+      delete loadedScripts[key]; // allow a retry on the next run
+      throw new Error('Could not load library from any CDN — check your internet connection.');
     });
-    return loadedScripts[url];
+    return loadedScripts[key];
   }
 
   /* ---------------- OCR worker ---------------- */
+
+  function createWorkerWith(mirror) {
+    return Tesseract.createWorker(settings.lang, 1, {
+      workerPath: mirror.workerPath,
+      corePath: mirror.corePath,
+      langPath: mirror.langPath,
+      logger: function (m) {
+        if (m && m.status === 'recognizing text' && m.progress != null) {
+          workerProgress = m.progress;
+        }
+      }
+    });
+  }
 
   function getWorker() {
     if (ocrWorker && ocrWorkerLang === settings.lang) return Promise.resolve(ocrWorker);
@@ -254,20 +326,21 @@
       return loadScript(CDN.tesseract);
     }).then(function () {
       setStatus('Loading OCR engine (' + settings.lang + ')…', true, null);
-      return Tesseract.createWorker(settings.lang, 1, {
-        logger: function (m) {
-          if (m && m.status === 'recognizing text' && m.progress != null) {
-            workerProgress = m.progress;
-          }
-        }
-      });
+      // try every mirror in order — the first one that can build a
+      // worker (script + wasm core + traineddata) wins
+      return OCR_MIRRORS.reduce(function (chain, mirror) {
+        return chain.catch(function () { return createWorkerWith(mirror); });
+      }, Promise.reject());
     }).then(function (w) {
       ocrWorker = w; ocrWorkerLang = settings.lang;
       return w.setParameters({
         tessedit_pageseg_mode: '3',  // auto layout — finds text inside bordered boxes
         user_defined_dpi: '300'      // stop DPI guessing on upscaled crops
       });
-    }).then(function () { return ocrWorker; });
+    }).then(function () { return ocrWorker; }).catch(function (err) {
+      console.error(err);
+      throw new Error('Could not start the OCR engine — the engine files load from a CDN. Check your internet connection and retry.');
+    });
   }
 
   /* ---------------- file ingestion ---------------- */
@@ -348,8 +421,10 @@
   }
 
   function processPdf(file) {
-    return loadScript(CDN.pdfjs).then(function () {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfjsWorker;
+    return loadScript(CDN.pdfjs).then(function (loaded) {
+      // pair the worker with the mirror that actually served pdf.min.js
+      var i = CDN.pdfjs.indexOf(loaded);
+      pdfjsLib.GlobalWorkerOptions.workerSrc = (i >= 0 && CDN.pdfjsWorker[i]) ? CDN.pdfjsWorker[i] : CDN.pdfjsWorker[0];
       setStatus('Reading PDF…', true, null);
       return file.arrayBuffer();
     }).then(function (buf) {
@@ -423,7 +498,7 @@
       }
 
       // build entries for detected bubbles — the tag is only a smart
-      // default (spiky burst → ::, dark rect → “”), the user refines
+      // default (spiky burst → ::, dark rect → ""), the user refines
       // it with the tag buttons or a custom symbol
       det.bubbles.forEach(function (b) {
         var baseTag = TYPE_TO_TAG[b.type] || 'NORMAL';
