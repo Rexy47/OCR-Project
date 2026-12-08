@@ -1,0 +1,28 @@
+name: manhwa_ocr_studio
+description: >-
+  Manhwa / webtoon speech-bubble OCR: detects every bubble, reads the
+  text and exports a clean MARKER:TEXT script with editable tags.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # exact pins keep CI resolution deterministic with Flutter 3.24.x
+  archive: 3.6.1
+  file_picker: 8.3.7
+  http: 1.6.0
+  path: 1.9.0
+  path_provider: 2.1.5
+  pdfrx: 1.0.101
+  share_plus: 10.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
