@@ -15,8 +15,8 @@
  *      filtering (empty regions, 1-2 char fragments)
  *   6. reading order + block numbering + UI
  * Output: MARKER:TEXT, one line per block with Page N headers —
- *   "":dialogue  ():thought  ::scream  []:narration  //:connector
- *   OT:outer  ST:side    (phone / system text = normal dialogue "")
+ *   “”:dialogue  ():thought  ::scream  []:narration  //:connector
+ *   OT:outer  ST:side    (phone / system text = normal dialogue “”)
  * Every marker is user-editable (Tag format card); each block can
  * also carry its own custom marker. All libraries load on demand.
  * ============================================================ */
@@ -82,17 +82,17 @@
 
   // The seven script tags. `sym` is the EDITABLE marker — what the
   // user sees on buttons and what lands in front of the text:
-  //   "":dialogue   ():thought   ::scream   []:narration
+  //   “”:dialogue   ():thought   ::scream   []:narration
   //   //:connector  OT:outer     ST:side
-  // Phone / system panels are normal dialogue → "". A symbol that
+  // Phone / system panels are normal dialogue → “”. A symbol that
   // already ends with ":" is used verbatim ("::" stays exactly two
   // colons); any other symbol gets ":" appended.
   var DEFAULT_TAG_SYMS = {
-    NORMAL: '""', THOUGHT: '()', SCREAM: '::', NARRATION: '[]',
+    NORMAL: '“”', THOUGHT: '()', SCREAM: '::', NARRATION: '[]',
     CONNECT: '//', OT: 'OT', ST: 'ST'
   };
   var TAGS = {
-    NORMAL:    { sym: '""', name: 'Dialogue',    hint: 'speech bubble · phone / system text',     css: 'g-normal',    color: '#4da3ff' },
+    NORMAL:    { sym: '“”', name: 'Dialogue',    hint: 'speech bubble · phone / system text',     css: 'g-normal',    color: '#4da3ff' },
     THOUGHT:   { sym: '()', name: 'Thought',     hint: 'thinking / cloud bubble',                css: 'g-thought',   color: '#2bb3a3' },
     SCREAM:    { sym: '::', name: 'Scream',      hint: 'jagged / spiky bubble',                  css: 'g-scream',    color: '#ff5c6c' },
     NARRATION: { sym: '[]', name: 'Narration',   hint: 'rectangular caption box',                css: 'g-narration', color: '#9aa7bd' },
@@ -111,7 +111,7 @@
 
   // Resolve the output prefix for a symbol: symbols ending in ":"
   // pass through ("::" → "::"), everything else gains one ("OT" →
-  // "OT:", '""' → '"":'). A block may override the tag symbol with
+  // "OT:", “” → “”:'). A block may override the tag symbol with
   // its own custom marker via e.customSym.
   function prefixForSym(sym) {
     sym = String(sym == null ? '' : sym).trim();
@@ -498,7 +498,7 @@
       }
 
       // build entries for detected bubbles — the tag is only a smart
-      // default (spiky burst → ::, dark rect → ""), the user refines
+      // default (spiky burst → ::, dark rect → “”), the user refines
       // it with the tag buttons or a custom symbol
       det.bubbles.forEach(function (b) {
         var baseTag = TYPE_TO_TAG[b.type] || 'NORMAL';
