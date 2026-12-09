@@ -322,7 +322,7 @@ String buildScript(List<Entry> entries, TagTable table) {
 }
 
 /// Reading order + block numbering: vertical bands across each sheet,
-/// blocks inside a band ordered Left→right (or right→left).
+/// blocks inside a band ordered left→right (or right→left).
 void renumberBlocks(List<Sheet> sheets, List<Entry> entries, {bool rtl = false}) {
   var num = 1;
   for (final sheet in sheets) {
