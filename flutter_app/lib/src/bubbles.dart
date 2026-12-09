@@ -11,7 +11,7 @@
 //      hull, roughness, hull ratio, sharp turns, radial bumps, tail
 //      evidence, border-ring ink coverage.
 //   5. Rule-based classification into exactly five container types:
-//      NARRATION []  SYSTEM ""  SPEECH ""  THOUGHT ()  SHOUT :: (+dark)
+//      NARRATION []  SYSTEM “”  SPEECH “”  THOUGHT ()  SHOUT :: (+dark)
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -799,7 +799,7 @@ Classification classify(Features f, double cov, {int dots = 0, bool dark = false
     type = 'THOUGHT';
     confidence = math.max(0.3, math.min(0.99, 0.3 + f.peaks * 0.06 + (dots > 0 ? 0.1 : 0)));
   } else {
-    // Everything else with an inked border is a speech bubble "".
+    // Everything else with an inked border is a speech bubble “”.
     type = 'SPEECH';
     confidence = math.max(
         0.35,
