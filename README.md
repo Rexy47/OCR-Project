@@ -132,6 +132,16 @@ the detection label mask.
 - URL parameter `?src=path/to/image.jpg` loads and processes that image
   straight away (same-origin or CORS-enabled URLs).
 
+## Phone & desktop app (Flutter)
+
+The same engine is available as a native app for **Android** and **Windows** —
+see [`flutter_app/`](flutter_app/). Ready-made builds are published by GitHub
+Actions to the
+[`app-latest` release](https://github.com/Rexy47/OCR-Project/releases/tag/app-latest):
+an installable APK for Android and a portable Windows zip (Tesseract OCR with
+English + Korean models bundled — nothing to install, no internet needed for
+the default languages).
+
 ## Tech
 
 Vanilla **HTML / CSS / JavaScript**, no build step.
