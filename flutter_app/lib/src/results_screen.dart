@@ -155,10 +155,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
             subject: 'Manhwa OCR script');
       } else {
         final String? path = await FilePicker.platform.saveFile(
-            dialogTitle: 'Save script',
-            fileName: name,
-            type: FileType.custom,
-            allowedExtensions: [docx ? 'docx' : 'txt'],
+          dialogTitle: 'Save script',
+          fileName: name,
+          type: FileType.custom,
+          allowedExtensions: [docx ? 'docx' : 'txt'],
         );
         if (path == null) return;
         if (!path.toLowerCase().endsWith(docx ? '.docx' : '.txt')) {
