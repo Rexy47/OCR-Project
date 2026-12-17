@@ -1,0 +1,151 @@
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'flutter_app/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      # Generate the missing platform files (gradle wrapper, manifest
+      # merge base, launcher mipmaps). Existing committed files are kept.
+      - name: Generate android platform files
+        run: flutter create --platforms=android --org com.rexy47 --project-name manhwa_ocr_studio .
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Tests
+        run: |
+          if compgen -G "test/*_test.dart" > /dev/null; then
+            flutter test
+          else
+            echo "No test files found - skipping"
+          fi
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManhwaOcrStudio-Android-APK
+          path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows portable
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Generate windows platform files
+        run: flutter create --platforms=windows --org com.rexy47 --project-name manhwa_ocr_studio .
+
+      - name: Nicer window title
+        shell: pwsh
+        run: |
+          $f = "windows/runner/main.cpp"
+          (Get-Content $f -Raw).Replace('L"manhwa_ocr_studio"', 'L"Manhwa OCR Studio"') | Set-Content $f -NoNewline
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build Windows app
+        run: flutter build windows --release
+
+      - name: Bundle Tesseract OCR (eng + kor)
+        shell: pwsh
+        run: |
+          choco install tesseract-ocr -y --no-progress
+          $rel = "build\windows\x64\runner\Release"
+          Copy-Item -Recurse -Force "C:\Program Files\Tesseract-OCR" "$rel\tesseract"
+          $tessdata = "$rel\tesseract\tessdata"
+          New-Item -ItemType Directory -Force $tessdata | Out-Null
+          foreach ($lang in @("eng","kor")) {
+            $dst = "$tessdata\$lang.traineddata"
+            if (-not (Test-Path $dst)) {
+              Write-Host "Downloading $lang.traineddata (4.0.0)..."
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.0.0/$lang.traineddata" -OutFile $dst
+            }
+          }
+          Get-ChildItem $rel | Select-Object Name
+
+      - name: Zip portable app
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "ManhwaOcrStudio-Windows-portable.zip" -Force
+          Get-Item "ManhwaOcrStudio-Windows-portable.zip" | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManhwaOcrStudio-Windows-portable
+          path: flutter_app/ManhwaOcrStudio-Windows-portable.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [build-android, build-windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Rename files
+        run: |
+          mkdir -p out
+          mv dist/ManhwaOcrStudio-Android-APK/app-release.apk out/ManhwaOcrStudio-Android.apk
+          mv dist/ManhwaOcrStudio-Windows-portable/ManhwaOcrStudio-Windows-portable.zip out/ManhwaOcrStudio-Windows-portable.zip
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-latest
+          name: Manhwa OCR Studio — latest build
+          body: |
+            Automatic build from `main`.
+
+            * **ManhwaOcrStudio-Android.apk** — install on Android (allow
+              "install unknown apps" for your browser if asked).
+            * **ManhwaOcrStudio-Windows-portable.zip** — unzip anywhere and
+              run `manhwa_ocr_studio.exe`; Tesseract OCR (eng + kor) is
+              bundled, nothing to install.
+          files: |
+            out/ManhwaOcrStudio-Android.apk
+            out/ManhwaOcrStudio-Windows-portable.zip
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
