@@ -1,0 +1,9 @@
+# Minimal analyzer options for Manhwa OCR Studio.
+#
+# flutter_lints is intentionally NOT included: the app pins exact
+# dependency versions (pubspec comment) and adding a lints package
+# just for CI would churn that pin set. The analyzer defaults below
+# keep `flutter analyze` clean and quiet.
+analyzer:
+  language:
+    strict-inference: false
