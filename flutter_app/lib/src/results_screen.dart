@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'exporters.dart';
 import 'model.dart';
+import 'strings.dart';
 
 class ResultsScreen extends StatefulWidget {
   final List<Sheet> sheets;
@@ -112,13 +113,18 @@ class _ResultsScreenState extends State<ResultsScreen> {
   }
 
   Future<void> _copyScript() async {
-    final script = buildScript(widget.entries, widget.settings.tags);
+    final script = buildScript(
+      widget.entries,
+      widget.settings.tags,
+      letterCase: widget.settings.letterCase,
+      pageLabel: widget.settings.pageLabel,
+    );
     if (script.isEmpty) {
-      _toast('Nothing to export yet.');
+      _toast(uiText('nothing_export', widget.settings.uiLang));
       return;
     }
     await Clipboard.setData(ClipboardData(text: script));
-    _toast('Script copied to clipboard.');
+    _toast(uiText('copied', widget.settings.uiLang));
   }
 
   Future<(String, List<int>)> _exportBytes(bool docx) async {
@@ -128,17 +134,29 @@ class _ResultsScreenState extends State<ResultsScreen> {
         fileName: widget.fileName,
         entries: widget.entries,
         tags: widget.settings.tags,
+        letterCase: widget.settings.letterCase,
+        pageLabel: widget.settings.pageLabel,
       );
       return ('$base-script.docx', bytes);
     }
-    final script = buildScript(widget.entries, widget.settings.tags);
+    final script = buildScript(
+      widget.entries,
+      widget.settings.tags,
+      letterCase: widget.settings.letterCase,
+      pageLabel: widget.settings.pageLabel,
+    );
     final bytes = utf8.encode(script.isEmpty ? '' : '$script\n');
     return ('$base-script.txt', bytes);
   }
 
   Future<void> _save(bool docx) async {
-    if (buildScript(widget.entries, widget.settings.tags).isEmpty) {
-      _toast('Nothing to export yet.');
+    if (buildScript(
+          widget.entries,
+          widget.settings.tags,
+          letterCase: widget.settings.letterCase,
+          pageLabel: widget.settings.pageLabel,
+        ).isEmpty) {
+      _toast(uiText('nothing_export', widget.settings.uiLang));
       return;
     }
     try {
@@ -155,7 +173,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
             subject: 'Manhwa OCR script');
       } else {
         final String? path = await FilePicker.platform.saveFile(
-          dialogTitle: 'Save script',
+          dialogTitle: uiText('save_script', widget.settings.uiLang),
           fileName: name,
           type: FileType.custom,
           allowedExtensions: [docx ? 'docx' : 'txt'],
@@ -166,10 +184,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
         } else {
           await File(path).writeAsBytes(bytes, flush: true);
         }
-        _toast('Saved.');
+        _toast(uiText('saved', widget.settings.uiLang));
       }
     } catch (e) {
-      _toast('Export failed: $e');
+      _toast('${uiText('export_failed', widget.settings.uiLang)}$e');
     }
   }
 
@@ -183,30 +201,36 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final entries = List<Entry>.from(widget.entries)
       ..sort((a, b) => a.num.compareTo(b.num));
     final tags = widget.settings.tags;
-    final script = buildScript(widget.entries, tags);
+    final lang = widget.settings.uiLang;
+    final script = buildScript(
+      widget.entries,
+      tags,
+      letterCase: widget.settings.letterCase,
+      pageLabel: widget.settings.pageLabel,
+    );
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Blocks — ${entries.length}'),
+        title: Text(uiTextFmt('blocks_title', lang, {'n': '${entries.length}'})),
         actions: [
           IconButton(
-            tooltip: 'Edit tag symbols',
+            tooltip: uiText('edit_tags', lang),
             icon: const Icon(Icons.sell_outlined),
             onPressed: _editTags,
           ),
           IconButton(
-            tooltip: 'Add a block manually',
+            tooltip: uiText('add_block', lang),
             icon: const Icon(Icons.add),
             onPressed: widget.sheets.isEmpty ? null : _addManualBlock,
           ),
         ],
       ),
       body: entries.isEmpty
-          ? const Center(
+          ? Center(
               child: Padding(
-                padding: EdgeInsets.all(24),
+                padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Detected blocks appear here — one card per bubble or text group.',
+                  uiText('blocks_empty', lang),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -217,6 +241,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
               itemBuilder: (ctx, i) => _EntryCard(
                 entry: entries[i],
                 tags: tags,
+                lang: lang,
                 textController: _textControllerFor(entries[i]),
                 symController: _symControllerFor(entries[i]),
                 onChanged: _refresh,
@@ -241,7 +266,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                 ),
                 child: SingleChildScrollView(
                   child: SelectableText(
-                    script.isEmpty ? '— nothing yet —' : script,
+                    script.isEmpty ? uiText('nothing_yet', lang) : script,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   ),
                 ),
@@ -255,7 +280,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                   FilledButton.icon(
                     onPressed: _copyScript,
                     icon: const Icon(Icons.copy, size: 18),
-                    label: const Text('Copy'),
+                    label: Text(uiText('copy', lang)),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => _save(false),
@@ -271,7 +296,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                     OutlinedButton.icon(
                       onPressed: () => _save(false),
                       icon: const Icon(Icons.share, size: 18),
-                      label: const Text('Share'),
+                      label: Text(uiText('share', lang)),
                     ),
                 ],
               ),
@@ -295,6 +320,7 @@ void setSettingsFilePath(String path) {
 class _EntryCard extends StatelessWidget {
   final Entry entry;
   final TagTable tags;
+  final String lang;
   final TextEditingController textController;
   final TextEditingController symController;
   final VoidCallback onChanged;
@@ -303,6 +329,7 @@ class _EntryCard extends StatelessWidget {
   const _EntryCard({
     required this.entry,
     required this.tags,
+    required this.lang,
     required this.textController,
     required this.symController,
     required this.onChanged,
@@ -345,7 +372,8 @@ class _EntryCard extends StatelessWidget {
                       for (final k in tagKeys)
                         _TagChip(
                           label: tags.tags[k]!.sym,
-                          tooltip: '${tags.tags[k]!.name} — ${tags.tags[k]!.hint}',
+                          tooltip:
+                              '${uiText('tag_name_$k', lang)} — ${uiText('tag_hint_$k', lang)}',
                           color: Color(tags.tags[k]!.color),
                           selected: entry.customSym == null && entry.tag == k,
                           onTap: () {
@@ -362,12 +390,12 @@ class _EntryCard extends StatelessWidget {
                   width: 86,
                   child: TextField(
                     controller: symController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'custom…',
-                      border: OutlineInputBorder(),
+                      hintText: uiText('custom_hint', lang),
+                      border: const OutlineInputBorder(),
                       contentPadding:
-                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     ),
                     style: const TextStyle(fontSize: 13),
                     onEditingComplete: () {
@@ -379,7 +407,7 @@ class _EntryCard extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Remove this block',
+                  tooltip: uiText('remove_block', lang),
                   icon: Icon(Icons.delete_outline,
                       size: 20, color: scheme.error),
                   onPressed: onDelete,
@@ -390,10 +418,10 @@ class _EntryCard extends StatelessWidget {
               controller: textController,
               maxLines: null,
               minLines: 1,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
-                hintText: '(no text detected — type here)',
+                hintText: uiText('no_text', lang),
               ),
               style: const TextStyle(fontSize: 14),
               onChanged: (v) {
@@ -405,17 +433,17 @@ class _EntryCard extends StatelessWidget {
             Wrap(
               spacing: 10,
               children: [
-                Text('page ${entry.page}',
+                Text(uiTextFmt('page_n', lang, {'n': '${entry.page}'}),
                     style:
                         TextStyle(fontSize: 11, color: scheme.outline)),
                 if (entry.manual)
-                  Text('manual',
+                  Text(uiText('manual', lang),
                       style: TextStyle(fontSize: 11, color: scheme.outline)),
                 if (entry.looseEntry)
-                  Text('outside bubble',
+                  Text(uiText('outside_bubble', lang),
                       style: TextStyle(fontSize: 11, color: scheme.outline)),
                 if (entry.splitFrom != null)
-                  Text('split',
+                  Text(uiText('split', lang),
                       style: TextStyle(fontSize: 11, color: scheme.outline)),
               ],
             ),
@@ -502,8 +530,9 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = widget.settings.uiLang;
     return AlertDialog(
-      title: const Text('Tag format'),
+      title: Text(uiText('tag_format', lang)),
       content: SizedBox(
         width: 380,
         child: ListView(
@@ -538,10 +567,10 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(widget.settings.tags.tags[k]!.name,
+                          Text(uiText('tag_name_$k', lang),
                               style: const TextStyle(
                                   fontWeight: FontWeight.bold, fontSize: 13)),
-                          Text(widget.settings.tags.tags[k]!.hint,
+                          Text(uiText('tag_hint_$k', lang),
                               style:
                                   const TextStyle(fontSize: 11, color: Colors.grey)),
                         ],
@@ -551,10 +580,9 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
                 ),
               ),
             const SizedBox(height: 6),
-            const Text(
-              'Every symbol is editable. The script uses SYMBOL: before the text '
-              '(a symbol ending in ":" like :: is used as-is).',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+            Text(
+              uiText('tag_note', lang),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
         ),
@@ -562,7 +590,7 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(uiText('close', lang)),
         ),
         FilledButton(
           onPressed: () {
@@ -573,7 +601,7 @@ class _TagEditorDialogState extends State<_TagEditorDialog> {
             }
             Navigator.of(context).pop();
           },
-          child: const Text('Apply'),
+          child: Text(uiText('apply', lang)),
         ),
       ],
     );
