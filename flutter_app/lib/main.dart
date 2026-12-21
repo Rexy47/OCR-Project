@@ -20,6 +20,7 @@ import 'src/ocr_engine.dart';
 import 'src/pdf_pages.dart';
 import 'src/pipeline.dart';
 import 'src/results_screen.dart';
+import 'src/strings.dart';
 
 void main() {
   runApp(const ManhwaOcrApp());
@@ -68,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final List<_PendingFile> pending = [];
   String fileName = '';
+  final TextEditingController _apiKeyController = TextEditingController();
 
   bool running = false;
   bool cancelRequested = false;
@@ -76,19 +78,38 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<String> log = [];
 
   static const Map<String, String> languages = {
-    'kor+eng': 'Korean + English',
-    'eng': 'English',
-    'jpn+eng': 'Japanese + English',
-    'chi_sim+eng': 'Chinese (Simplified) + English',
-    'chi_tra+eng': 'Chinese (Traditional) + English',
-    'jpn': 'Japanese',
-    'kor': 'Korean',
+    'kor+eng': 'lang_kor_eng',
+    'eng': 'lang_eng',
+    'jpn+eng': 'lang_jpn_eng',
+    'chi_sim+eng': 'lang_chis',
+    'chi_tra+eng': 'lang_chit',
+    'jpn': 'lang_jpn',
+    'kor': 'lang_kor',
   };
+
+  static String modelLabel(String m, String lang) {
+    switch (m) {
+      case 'gemini-3.5-flash-lite':
+        return uiText('model_35lite', lang);
+      case 'gemini-3.6-flash':
+        return uiText('model_36', lang);
+      case 'gemini-3.1-flash-lite':
+        return uiText('model_31lite', lang);
+      default:
+        return uiText('model_4h', lang);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _loadSettings();
+  }
+
+  @override
+  void dispose() {
+    _apiKeyController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSettings() async {
@@ -100,6 +121,10 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         settingsFile = f;
         settings = s;
+        _apiKeyController.text = s.apiKey;
+        if (!running) {
+          statusText = uiText('ready', s.uiLang);
+        }
       });
     } catch (_) {}
   }
@@ -110,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _pickFiles() async {
     if (running) {
-      _toast('Still processing — please wait or cancel first.');
+      _toast(uiText('still_busy', settings.uiLang));
       return;
     }
     final result = await FilePicker.platform.pickFiles(
@@ -126,6 +151,9 @@ class _HomeScreenState extends State<HomeScreen> {
         .where((path) => path.isNotEmpty)
         .toList();
     if (paths.isEmpty) return;
+    // natural order: page2 < page10, ch1_p5 < ch1_p21 — even if the
+    // files were picked in a mixed order
+    paths.sort((a, b) => naturalCompare(p.basename(a), p.basename(b)));
     setState(() {
       pending.addAll(paths.map(_PendingFile.new));
       if (fileName.isEmpty) fileName = p.basename(paths.first);
@@ -148,11 +176,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _start() async {
     if (running || pending.isEmpty) return;
+    if (settings.engine == 'gemini' && settings.apiKey.trim().isEmpty) {
+      _toast(uiText('err_no_key', settings.uiLang));
+      return;
+    }
     setState(() {
       running = true;
       cancelRequested = false;
     });
-    final engine = createOcrEngine();
+    final engine = createOcrEngine(settings);
     final pipeline = OcrPipeline(
       engine: engine,
       settings: settings,
@@ -164,29 +196,40 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final f in List<_PendingFile>.from(pending)) {
         if (cancelRequested) break;
         final path = f.path;
-        if (path.toLowerCase().endsWith('.pdf')) {
-          final pages = await renderPdfToPngs(
-            path,
-            onStatus: (m, frac) => _setStatus(m, frac),
-            isCancelled: () => cancelRequested,
-          );
-          for (final page in pages) {
-            if (cancelRequested) break;
+        var failed = false;
+        try {
+          if (path.toLowerCase().endsWith('.pdf')) {
+            final pages = await renderPdfToPngs(
+              path,
+              onStatus: (m, frac) => _setStatus(m, frac),
+              isCancelled: () => cancelRequested,
+            );
+            for (final page in pages) {
+              if (cancelRequested) break;
+              await pipeline.processImageFile(
+                path: page.path,
+                sheets: sheets,
+                entries: entries,
+                pdfPage: sheets.length + 1,
+              );
+            }
+          } else {
             await pipeline.processImageFile(
-              path: page.path,
+              path: path,
               sheets: sheets,
               entries: entries,
-              pdfPage: sheets.length + 1,
             );
           }
-        } else {
-          await pipeline.processImageFile(
-            path: path,
-            sheets: sheets,
-            entries: entries,
-          );
+        } catch (e) {
+          failed = true;
+          if (mounted) {
+            _toast(uiTextFmt('err_file', settings.uiLang, {
+              'f': p.basename(path),
+              'e': '$e',
+            }));
+          }
         }
-        if (!cancelRequested) {
+        if (!cancelRequested && !failed) {
           setState(() {
             pending.remove(f);
           });
@@ -195,15 +238,18 @@ class _HomeScreenState extends State<HomeScreen> {
       renumberBlocks(sheets, entries, rtl: settings.dir == 'rtl');
       _setStatus(
         cancelRequested
-            ? 'Cancelled'
-            : 'Done — ${entries.length} blocks on ${sheets.length} pages',
+            ? uiText('cancelled', settings.uiLang)
+            : uiTextFmt('done_summary', settings.uiLang, {
+                'b': '${entries.length}',
+                'p': '${sheets.length}',
+              }),
         null,
       );
       if (!cancelRequested && entries.isNotEmpty && mounted) {
         _openResults();
       }
     } catch (e) {
-      _setStatus('Error', null);
+      _setStatus(uiText('error', settings.uiLang), null);
       if (mounted) {
         _toast('Error: $e');
       }
@@ -220,13 +266,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void _cancel() {
     setState(() {
       cancelRequested = true;
-      statusText = 'Cancelling…';
+      statusText = uiText('cancelling', settings.uiLang);
     });
   }
 
   void _clearAll() {
     if (running) {
-      _toast('Cancel processing first.');
+      _toast(uiText('clear_first', settings.uiLang));
       return;
     }
     setState(() {
@@ -234,7 +280,7 @@ class _HomeScreenState extends State<HomeScreen> {
       entries.clear();
       pending.clear();
       fileName = '';
-      statusText = 'Ready';
+      statusText = uiText('ready', settings.uiLang);
       progressFraction = null;
       log.clear();
     });
@@ -265,12 +311,13 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final lang = settings.uiLang;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Manhwa OCR Studio'),
         actions: [
           IconButton(
-            tooltip: 'Open results',
+            tooltip: uiText('open_results', lang),
             icon: const Icon(Icons.list_alt),
             onPressed: entries.isEmpty ? null : _openResults,
           ),
@@ -286,7 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Upload',
+                  Text(uiText('upload', lang),
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
@@ -295,11 +342,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   FilledButton.icon(
                     onPressed: running ? null : _pickFiles,
                     icon: const Icon(Icons.add_photo_alternate_outlined),
-                    label: const Text('Add images or PDF'),
+                    label: Text(uiText('add_files', lang)),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'JPG · PNG · WebP · GIF · BMP · PDF — everything runs on your device.',
+                    uiText('upload_hint', lang),
+                    style: TextStyle(fontSize: 12, color: scheme.outline),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    settings.engine == 'gemini'
+                        ? uiText('privacy_cloud', lang)
+                        : uiText('privacy_local', lang),
                     style: TextStyle(fontSize: 12, color: scheme.outline),
                   ),
                   if (pending.isNotEmpty) ...[
@@ -333,38 +387,102 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Settings',
+                  Text(uiText('settings', lang),
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
                           ?.copyWith(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  // ------------------------------------------ engine
                   DropdownButtonFormField<String>(
-                    value: settings.lang,
-                    decoration:
-                        const InputDecoration(labelText: 'OCR language'),
+                    value: settings.engine,
+                    decoration: InputDecoration(
+                        labelText: uiText('ocr_engine', lang)),
                     items: [
-                      for (final e in languages.entries)
-                        DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      DropdownMenuItem(
+                          value: 'tesseract',
+                          child: Text(uiText('engine_tesseract', lang))),
+                      DropdownMenuItem(
+                          value: 'gemini',
+                          child: Text(uiText('engine_gemini', lang))),
                     ],
                     onChanged: running
                         ? null
                         : (v) {
                             if (v == null) return;
-                            setState(() => settings.lang = v);
+                            setState(() => settings.engine = v);
                             _persistSettings();
                           },
                   ),
+                  if (settings.engine == 'gemini') ...[
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: _apiKeyController,
+                      enabled: !running,
+                      decoration: InputDecoration(
+                        labelText: uiText('api_key', lang),
+                        hintText: uiText('api_key_hint', lang),
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                      onChanged: (v) {
+                        setState(() => settings.apiKey = v.trim());
+                        _persistSettings();
+                      },
+                    ),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: AppSettings.geminiModels.contains(
+                              settings.geminiModel)
+                          ? settings.geminiModel
+                          : AppSettings.geminiModels.first,
+                      decoration: InputDecoration(
+                          labelText: uiText('gemini_model', lang)),
+                      items: [
+                        for (final m in AppSettings.geminiModels)
+                          DropdownMenuItem(
+                              value: m, child: Text(modelLabel(m, lang))),
+                      ],
+                      onChanged: running
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setState(() => settings.geminiModel = v);
+                              _persistSettings();
+                            },
+                    ),
+                  ],
+                  if (settings.engine != 'gemini') ...[
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: settings.lang,
+                      decoration: InputDecoration(
+                          labelText: uiText('ocr_language', lang)),
+                      items: [
+                        for (final e in languages.entries)
+                          DropdownMenuItem(
+                              value: e.key, child: Text(uiText(e.value, lang))),
+                      ],
+                      onChanged: running
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setState(() => settings.lang = v);
+                              _persistSettings();
+                            },
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   DropdownButtonFormField<String>(
                     value: settings.dir,
-                    decoration:
-                        const InputDecoration(labelText: 'Reading direction'),
-                    items: const [
+                    decoration: InputDecoration(
+                        labelText: uiText('reading_dir', lang)),
+                    items: [
                       DropdownMenuItem(
-                          value: 'ltr',
-                          child: Text('Left → right (manhwa / webtoon)')),
+                          value: 'ltr', child: Text(uiText('dir_ltr', lang))),
                       DropdownMenuItem(
-                          value: 'rtl', child: Text('Right ← left (manga)')),
+                          value: 'rtl', child: Text(uiText('dir_rtl', lang))),
                     ],
                     onChanged: running
                         ? null
@@ -379,16 +497,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 4),
                   DropdownButtonFormField<String>(
                     value: settings.sensitivity,
-                    decoration: const InputDecoration(
-                        labelText: 'Detection sensitivity'),
-                    items: const [
+                    decoration: InputDecoration(
+                        labelText: uiText('sensitivity', lang)),
+                    items: [
                       DropdownMenuItem(
-                          value: 'low', child: Text('Low — only clear bubbles')),
+                          value: 'low', child: Text(uiText('sens_low', lang))),
                       DropdownMenuItem(
-                          value: 'normal', child: Text('Normal')),
+                          value: 'normal',
+                          child: Text(uiText('sens_normal', lang))),
                       DropdownMenuItem(
-                          value: 'high',
-                          child: Text('High — catches faint / tinted bubbles')),
+                          value: 'high', child: Text(uiText('sens_high', lang))),
                     ],
                     onChanged: running
                         ? null
@@ -400,7 +518,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Capture text outside bubbles (OT / ST)'),
+                    title: Text(uiText('loose', lang)),
                     value: settings.loose,
                     onChanged: running
                         ? null
@@ -411,12 +529,90 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Hide empty & garbage blocks'),
+                    title: Text(uiText('sfx', lang)),
+                    subtitle: Text(uiText('sfx_hint', lang),
+                        style: const TextStyle(fontSize: 11)),
+                    value: settings.sfx,
+                    onChanged: running
+                        ? null
+                        : (v) {
+                            setState(() => settings.sfx = v);
+                            _persistSettings();
+                          },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(uiText('auto_hide', lang)),
                     value: settings.autoHide,
                     onChanged: running
                         ? null
                         : (v) {
                             setState(() => settings.autoHide = v);
+                            _persistSettings();
+                          },
+                  ),
+                  const SizedBox(height: 4),
+                  DropdownButtonFormField<String>(
+                    value: settings.letterCase,
+                    decoration: InputDecoration(
+                        labelText: uiText('letter_case', lang)),
+                    items: [
+                      DropdownMenuItem(
+                          value: 'original',
+                          child: Text(uiText('case_original', lang))),
+                      DropdownMenuItem(
+                          value: 'lower',
+                          child: Text(uiText('case_lower', lang))),
+                      DropdownMenuItem(
+                          value: 'upper',
+                          child: Text(uiText('case_upper', lang))),
+                    ],
+                    onChanged: running
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setState(() => settings.letterCase = v);
+                            _persistSettings();
+                          },
+                  ),
+                  const SizedBox(height: 4),
+                  DropdownButtonFormField<String>(
+                    value: settings.pageLabel,
+                    decoration: InputDecoration(
+                        labelText: uiText('page_label', lang)),
+                    items: const [
+                      DropdownMenuItem(value: 'Page', child: Text('Page')),
+                      DropdownMenuItem(value: 'Panel', child: Text('Panel')),
+                      DropdownMenuItem(value: 'Halaman', child: Text('Halaman')),
+                    ],
+                    onChanged: running
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setState(() => settings.pageLabel = v);
+                            _persistSettings();
+                          },
+                  ),
+                  const SizedBox(height: 4),
+                  DropdownButtonFormField<String>(
+                    value: settings.uiLang,
+                    decoration: InputDecoration(
+                        labelText: uiText('ui_language', lang)),
+                    items: const [
+                      DropdownMenuItem(value: 'en', child: Text('English')),
+                      DropdownMenuItem(
+                          value: 'id', child: Text('Bahasa Indonesia')),
+                    ],
+                    onChanged: running
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setState(() {
+                              settings.uiLang = v;
+                              if (!running) {
+                                statusText = uiText('ready', v);
+                              }
+                            });
                             _persistSettings();
                           },
                   ),
@@ -449,7 +645,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (running)
                         TextButton(
                           onPressed: _cancel,
-                          child: const Text('Cancel'),
+                          child: Text(uiText('cancel', lang)),
                         ),
                     ],
                   ),
@@ -488,7 +684,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: FilledButton.icon(
                   onPressed: (running || pending.isEmpty) ? null : _start,
                   icon: const Icon(Icons.play_arrow),
-                  label: const Text('Start OCR'),
+                  label: Text(uiText('start_ocr', lang)),
                 ),
               ),
               const SizedBox(width: 8),
@@ -497,7 +693,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         (entries.isEmpty && pending.isEmpty && sheets.isEmpty))
                     ? null
                     : _clearAll,
-                child: const Text('Clear all'),
+                child: Text(uiText('clear_all', lang)),
               ),
             ],
           ),
@@ -507,8 +703,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListTile(
                 leading: Icon(Icons.check_circle_outline,
                     color: scheme.primary),
-                title: Text('${entries.length} blocks on ${sheets.length} pages'),
-                subtitle: const Text('Review tags, fix text, export the script'),
+                title: Text(uiTextFmt('blocks_pages', lang, {
+                  'b': '${entries.length}',
+                  'p': '${sheets.length}',
+                })),
+                subtitle: Text(uiText('review_hint', lang)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _openResults,
               ),
