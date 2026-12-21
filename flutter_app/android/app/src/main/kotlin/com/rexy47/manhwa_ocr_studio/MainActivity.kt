@@ -3,7 +3,6 @@ package com.rexy47.manhwa_ocr_studio
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import com.googlecode.tesseract.android.PageIteratorLevel
 import com.googlecode.tesseract.android.TessBaseAPI
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -81,7 +80,7 @@ class MainActivity : FlutterActivity() {
             api.recycle()
             return false
         }
-        api.setPageSegMode(TessBaseAPI.PSM_AUTO)
+        api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
         api.setVariable("user_defined_dpi", "300")
         tess = api
         initedLang = lang
@@ -98,13 +97,13 @@ class MainActivity : FlutterActivity() {
         try {
             it.begin()
             // walk forward to the first word
-            while (!it.isAtBeginningOf(PageIteratorLevel.RIL_WORD)) {
-                if (!it.next(PageIteratorLevel.RIL_WORD)) return out
+            while (!it.isAtBeginningOf(TessBaseAPI.PageIteratorLevel.RIL_WORD)) {
+                if (!it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD)) return out
             }
             while (true) {
-                val text = it.getUTF8Text(PageIteratorLevel.RIL_WORD)?.trim() ?: ""
-                val conf = it.confidence(PageIteratorLevel.RIL_WORD).toDouble()
-                val r: Rect = it.getBoundingRect(PageIteratorLevel.RIL_WORD)
+                val text = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim() ?: ""
+                val conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD).toDouble()
+                val r: Rect = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
                 if (text.isNotEmpty()) {
                     out.add(
                         mapOf(
@@ -117,7 +116,7 @@ class MainActivity : FlutterActivity() {
                         )
                     )
                 }
-                if (!it.next(PageIteratorLevel.RIL_WORD)) break
+                if (!it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD)) break
             }
         } finally {
             it.delete()

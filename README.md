@@ -68,7 +68,7 @@ starts as `“”` for you to re-tag.
 
 - **Border masking** — before a bubble is deep-scanned, everything outside the
   bubble interior is erased. Inked borders used to make Tesseract read garbage
-  like `({}["`.
+  like `({}[".
 - **Garbage filter** — empty regions and artwork fragments come back as
   0–2 character junk (널, i, ay); blocks with fewer than 3 letters/digits are hidden
   automatically (switchable in Settings).
@@ -141,6 +141,13 @@ Actions to the
 an installable APK for Android and a portable Windows zip (Tesseract OCR with
 English + Korean models bundled — nothing to install, no internet needed for
 the default languages).
+
+The app also supports **Gemini AI OCR** (bring your own free Google AI Studio
+API key, saved on-device), **SFX detection (`//:`)** with a settings toggle,
+letter-case output options (original / lowercase / UPPERCASE), `Page` /
+`Panel` / `Halaman` labels, natural file ordering (`page2` before `page10`),
+ebtoon strips up to 100,000 px tall, and an **English / Bahasa Indonesia**
+interface switcher.
 
 ## Tech
 

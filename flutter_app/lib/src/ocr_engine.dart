@@ -15,11 +15,23 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'gemini_engine.dart';
+import 'model.dart';
+
 class OcrWordResult {
   final String text;
   final double conf;
   final double x, y, w, h; // pixels inside the given image
   OcrWordResult(this.text, this.conf, this.x, this.y, this.w, this.h);
+}
+
+/// A piece of text a semantic (AI) engine found OUTSIDE the detected
+/// bubbles on a page slice — a sound effect ('SFX') or floating/caption
+/// text ('OT') — in top-to-bottom reading order.
+class ExtraText {
+  final String kind; // 'SFX' | 'OT'
+  final String text;
+  ExtraText(this.kind, this.text);
 }
 
 abstract class OcrEngine {
@@ -28,6 +40,23 @@ abstract class OcrEngine {
   Future<List<OcrWordResult>> recognizeWords(String imagePath, {int psm = 3});
   Future<String> recognizeText(String imagePath, {int psm = 3});
   Future<void> dispose();
+
+  /// True for engines that read a whole bubble crop directly (Gemini).
+  /// The pipeline then skips tile OCR + word mapping and asks the engine
+  /// for each bubble's text instead.
+  bool get supportsBubbleRecognition => false;
+
+  /// Read the text of one bubble crop (already masked / inverted).
+  Future<String> recognizeBubble(String imagePath) =>
+      recognizeText(imagePath, psm: 6);
+
+  /// True for engines that understand page semantics and can report
+  /// sound effects / outside-bubble text with markers.
+  bool get supportsSemanticExtras => false;
+
+  /// Report SFX / outside-bubble text for a page slice, in reading order.
+  Future<List<ExtraText>> recognizeExtras(String imagePath) async =>
+      const <ExtraText>[];
 }
 
 const List<String> _traineddataMirrors = [
@@ -153,6 +182,20 @@ class AndroidTesseractEngine implements OcrEngine {
   }
 
   @override
+  bool get supportsBubbleRecognition => false;
+
+  @override
+  Future<String> recognizeBubble(String imagePath) =>
+      recognizeText(imagePath, psm: 6);
+
+  @override
+  bool get supportsSemanticExtras => false;
+
+  @override
+  Future<List<ExtraText>> recognizeExtras(String imagePath) async =>
+      const <ExtraText>[];
+
+  @override
   Future<void> dispose() async {
     if (_initedLang != null) {
       try {
@@ -273,6 +316,20 @@ class WindowsTesseractEngine implements OcrEngine {
     return (res.stdout as String).trim();
   }
 
+  @override
+  bool get supportsBubbleRecognition => false;
+
+  @override
+  Future<String> recognizeBubble(String imagePath) =>
+      recognizeText(imagePath, psm: 6);
+
+  @override
+  bool get supportsSemanticExtras => false;
+
+  @override
+  Future<List<ExtraText>> recognizeExtras(String imagePath) async =>
+      const <ExtraText>[];
+
   String? get lastLang => _lang;
 
   @override
@@ -309,8 +366,10 @@ class WindowsTesseractEngine implements OcrEngine {
   }
 }
 
-/// The platform engine factory.
-OcrEngine createOcrEngine() {
+/// The engine factory — picks the Gemini AI engine or the platform
+/// Tesseract engine from the user's saved settings.
+OcrEngine createOcrEngine(AppSettings settings) {
+  if (settings.engine == 'gemini') return GeminiEngine(settings);
   if (Platform.isAndroid) return AndroidTesseractEngine();
   return WindowsTesseractEngine();
 }
